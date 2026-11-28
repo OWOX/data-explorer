@@ -1544,12 +1544,12 @@ describe('hidden fields, clipped cells and the field (?)', () => {
     expect(within(row()).getByLabelText('About Customer').closest('dt')).toHaveClass('dm-reveal-host');
   });
 
-  test('the title cell has no column badge and no x; a lone main mart cannot be removed from the config menu', async () => {
+  test('the title cell has no column badge and no x, only its (+); a lone main mart cannot be removed from the config menu', async () => {
     const grid = await ordersGrid();
     const cell = grid.querySelector('th[data-group-path=""]')!;
     expect(cell).toHaveClass('dm-gh');
     expect(cell.querySelector('.dm-rule-badge')).toBeNull();
-    expect(within(cell as HTMLElement).queryByRole('button')).toBeNull();
+    expect(within(cell as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Add fields of Orders']);
     const dialog = await openFields('Orders');
     expect(within(dialog).queryByRole('menuitem', { name: 'Remove from report' })).toBeNull();
   });

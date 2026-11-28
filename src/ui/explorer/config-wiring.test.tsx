@@ -34,8 +34,25 @@ test('the config button sits in the band header in Table, and the title cell has
   await setup(['customers__name']);
   const slot = data().querySelector<HTMLElement>('[data-chart-list-slot]')!;
   expect(within(slot).getByRole('button', { name: 'Configure data' })).toHaveAttribute('data-config-button');
-  // The title cell holds no button at all: no fields button, no x.
-  expect(data().querySelectorAll('th[data-group-path] button')).toHaveLength(0);
+  // The title cell holds only its (+): no x, no rule badges.
+  const cell = data().querySelector<HTMLElement>('th[data-group-path="customers"]')!;
+  expect([...cell.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Add fields of Customers']);
+});
+
+test('the (+) in a data mart\'s title cell opens its fields, and ticking one adds the column', async () => {
+  await setup(['customers__name']);
+  const cell = data().querySelector<HTMLElement>('th[data-group-path="customers"]')!;
+  await userEvent.click(within(cell).getByRole('button', { name: 'Add fields of Customers' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Customers' });
+  expect(within(dialog).getByRole('option', { name: /^name/i })).toHaveAttribute('aria-selected', 'true');
+  await userEvent.click(within(dialog).getByRole('option', { name: /^email/i }));
+  await waitFor(() => expect(columns()).toContain('customers__email'));
+  expect(columns()).toContain('customers__name');
+  // The panel stays open for the next field; Escape closes it and gives focus back to the (+).
+  expect(screen.getByRole('dialog', { name: 'Customers' })).toBeInTheDocument();
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Customers' })).toBeNull());
+  expect(within(cell).getByRole('button', { name: 'Add fields of Customers' })).toHaveFocus();
 });
 
 test('a data mart on a path with no column is listed after the shown ones, and ticking its field adds the column', async () => {

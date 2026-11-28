@@ -47,6 +47,7 @@ import type { GridSelection } from './copySelection';
 import { ColumnDragLayer } from './ColumnDrag';
 import { ColumnMenuEnvContext, type ColumnMenuEnv, type RuleKind } from './ColumnMenu';
 import { ConfigMenu, type ConfigMart } from './ConfigMenu';
+import { GroupFieldsButton } from './GroupFieldsButton';
 import { RuleBadges, type RuleMart } from './RuleBadges';
 import { ExportMenu } from './ExportMenu';
 import { forgetValues, suggestFromSearch } from '../../search/valueMatch';
@@ -606,6 +607,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     })),
     ...pathMarts.filter((m) => !m.empty).map((m): ConfigMart => ({ path: m.path, title: m.title, icon: m.icon, description: m.description, main: false, shown: false, fields: m.fields, rules: rulesOf(m.fields) })),
   ];
+  const configByPath = new Map(configMarts.map((m) => [m.path, m]));
   // The marts the rule badges list fields under: the report's marts in grid order, then the joined marts that are not in the report but still hold a rule
   // (it can be left over after the main mart changed): it is still sent, so the member must be able to see and take it off.
   const ruleMarts = ((): RuleMart[] => {
@@ -844,6 +846,8 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
                       <span className="inline-flex shrink-0 text-muted-foreground"><PickedIcon icon={g.icon} fallback={Box} size={14} /></span>
                       <span data-title-text="" className="truncate">{g.title}</span>
                       {g.description?.trim() && <span className="dm-reveal"><Hint text={g.description} label={`About ${g.title}`} /></span>}
+                      <span aria-hidden className="min-w-0 flex-1" />
+                      {configByPath.get(g.path) && <GroupFieldsButton mart={configByPath.get(g.path)!} visible={shown} onChange={changeColumns} />}
                     </div>
                   </th>
                 ))}

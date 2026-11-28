@@ -433,6 +433,11 @@ body.dm-col-dragging, body.dm-col-dragging * { cursor: grabbing !important; user
 .dm-gh-edge { box-shadow: inset -1px 0 0 var(--grid-line-strong), inset 0 -1px 0 var(--grid-line); }
 .dm-gh-fill { box-shadow: inset 0 -1px 0 var(--grid-line); }
 .dm-gh:hover .dm-reveal, .dm-gh:has(:focus-visible) .dm-reveal { opacity: 1; }
+/* The (+) that opens a data mart's fields from its group cell: grey, at the cell's right end, its place kept while hidden. */
+.dm-ctl.dm-gh-add { color: var(--muted-foreground); }
+/* Drawn like the (i) beside the title: grey at the same strength, full on its own hover or while its panel is open. */
+.dm-gh-add svg { opacity: 0.55; transition: opacity 120ms; }
+.dm-gh-add:hover svg, .dm-gh-add:focus-visible svg, .dm-gh-add[aria-expanded='true'] svg { opacity: 1; }
 
 /* Column header actions: hidden until the header is hovered or holds focus, but they keep their
    room, so the title does not jump. A column with a filter keeps its icon on. */
