@@ -47,6 +47,7 @@ import type { GridSelection } from './copySelection';
 import { ColumnDragLayer } from './ColumnDrag';
 import { ColumnMenuEnvContext, type ColumnMenuEnv, type RuleKind } from './ColumnMenu';
 import { ConfigMenu, type ConfigMart } from './ConfigMenu';
+import { GroupFieldsButton, GroupFieldsPanel } from './GroupFieldsButton';
 import { RuleBadges, type RuleMart } from './RuleBadges';
 import { ExportMenu } from './ExportMenu';
 import { forgetValues, suggestFromSearch } from '../../search/valueMatch';
@@ -561,6 +562,10 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
   // A remove button is off while its click is being applied, so a second click cannot put the mart back.
   const [removing, setRemoving] = useState(false);
   const head = useRef<HTMLTableSectionElement>(null);
+  // The fields panel a group cell's (+) opened, by the mart's path. Held here, not in the cell: unticking the mart's last column takes the cell away.
+  const [addFields, setAddFields] = useState<{ path: string; anchor: HTMLElement } | null>(null);
+  const reanchorAddFields = useCallback((b: HTMLElement) => setAddFields((cur) => (cur && cur.anchor !== b && b.dataset.groupAdd === cur.path ? { ...cur, anchor: b } : cur)), []);
+  const addButton = useCallback(() => (addFields ? head.current?.querySelector<HTMLElement>(`[data-group-add="${CSS.escape(addFields.path)}"]`) ?? null : null), [addFields]);
   const remove = (g: { id: string; path: string; main: boolean }) => {
     // Taking the main mart away promotes the next one and the grid remounts (DataBand keys it by mart): the new grid focuses its config button.
     // The columns as they are now: a change may have gone out just before (a Clear or an untick), and the render's groups know nothing of it.
@@ -607,6 +612,10 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     })),
     ...pathMarts.filter((m) => !m.empty).map((m): ConfigMart => ({ path: m.path, title: m.title, icon: m.icon, description: m.description, main: false, shown: false, fields: m.fields, rules: rulesOf(m.fields) })),
   ];
+  const configByPath = new Map(configMarts.map((m) => [m.path, m]));
+  // A mart taken out of the report closes its fields panel.
+  const addMart = addFields ? configByPath.get(addFields.path) : undefined;
+  if (addFields && !addMart) setAddFields(null);
   // The marts the rule badges list fields under: the report's marts in grid order, then the joined marts that are not in the report but still hold a rule
   // (it can be left over after the main mart changed): it is still sent, so the member must be able to see and take it off.
   const ruleMarts = ((): RuleMart[] => {
@@ -727,6 +736,11 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
   }, [removeUnique, valuesFor, shownSorts, toggleSort, setSort, filters, slices, setSlice, setFilter, aggNow, blockers, changeAgg, formatOf, memberFormat, setFormat, shown, joinEmpty, ownNames, changeColumns, sources, reorder, charts, byName, native, outputs, edit, setOwn, ucNow]);
   // Measured for the charts: their panels are as wide as the visible grid, not the (wider) table.
   const { ref: scroller, width: scrollerWidth } = useWidth<HTMLDivElement>(charts);
+  const closeAddFields = useCallback((refocus: boolean) => {
+    const b = addButton();
+    setAddFields(null);
+    if (refocus) (b ?? scroller.current)?.focus();
+  }, [addButton, scroller]);
   const owner = useMemo(() => groupMap(sources), [sources]);
   // A filter on a calculated metric is an aggregate filter: the charts follow it through the keys read, never as a plain rule.
   const metricNames = useMemo(() => new Set(schema.filter(isCalculatedMetric).map((f) => f.name)), [schema]);
@@ -818,6 +832,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     {/* eslint-disable-next-line react-hooks/refs */}
     <div ref={frame} className={`dm-grid-frame flex max-h-[32rem] min-h-0 flex-col${charts ? ' dm-grid-frame-charts' : ''}`} style={charts && tableHeight.current ? { height: tableHeight.current } : undefined}>
       {!charts && renderConfig()}
+      {addFields && addMart && <GroupFieldsPanel mart={addMart} anchor={addFields.anchor} button={addButton} visible={shown} onChange={changeColumns} onClose={closeAddFields} />}
       <Toast onDismiss={() => setNote(null)} stamp={note} returnTo={() => scroller.current}>{note?.text}</Toast>
       <BandTools slot={slot}>
         <button type="button" disabled={!hasFilters && !hasSorts && !hasSlices} onClick={() => edit(() => { setAllFilters({}); setAllSlices({}); setOwn(null); })} className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-sm hover:bg-accent disabled:opacity-50"><RotateCcw className="size-4" />Reset</button>
@@ -845,6 +860,8 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
                       <span className="inline-flex shrink-0 text-muted-foreground"><PickedIcon icon={g.icon} fallback={Box} size={14} /></span>
                       <span data-title-text="" className="truncate">{g.title}</span>
                       {g.description?.trim() && <span className="dm-reveal"><Hint text={g.description} label={`About ${g.title}`} /></span>}
+                      <span aria-hidden className="min-w-0 flex-1" />
+                      {configByPath.has(g.path) && <GroupFieldsButton path={g.path} title={g.title} expanded={addFields?.path === g.path} onToggle={(b) => setAddFields((cur) => (cur?.path === g.path ? null : { path: g.path, anchor: b }))} onMount={reanchorAddFields} />}
                     </div>
                   </th>
                 ))}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMockCtx } from '../../sdk/mock/ctx';
 import { demoFixtures } from '../../sdk/mock/fixtures';
@@ -34,8 +34,103 @@ test('the config button sits in the band header in Table, and the title cell has
   await setup(['customers__name']);
   const slot = data().querySelector<HTMLElement>('[data-chart-list-slot]')!;
   expect(within(slot).getByRole('button', { name: 'Configure data' })).toHaveAttribute('data-config-button');
-  // The title cell holds no button at all: no fields button, no x.
-  expect(data().querySelectorAll('th[data-group-path] button')).toHaveLength(0);
+  // The title cell holds only its (+): no x, no rule badges.
+  const cell = data().querySelector<HTMLElement>('th[data-group-path="customers"]')!;
+  expect([...cell.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Add fields of Customers']);
+});
+
+test('the (+) in a data mart\'s title cell opens its fields, and ticking one adds the column', async () => {
+  await setup(['customers__name']);
+  const cell = data().querySelector<HTMLElement>('th[data-group-path="customers"]')!;
+  await userEvent.click(within(cell).getByRole('button', { name: 'Add fields of Customers' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Customers' });
+  expect(within(dialog).getByRole('option', { name: /^name/i })).toHaveAttribute('aria-selected', 'true');
+  await userEvent.click(within(dialog).getByRole('option', { name: /^email/i }));
+  await waitFor(() => expect(columns()).toContain('customers__email'));
+  expect(columns()).toContain('customers__name');
+  // The panel stays open for the next field; Escape closes it and gives focus back to the (+).
+  expect(screen.getByRole('dialog', { name: 'Customers' })).toBeInTheDocument();
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Customers' })).toBeNull());
+  expect(within(cell).getByRole('button', { name: 'Add fields of Customers' })).toHaveFocus();
+});
+
+test('unticking the last column of a data mart from its (+) keeps the panel open, and ticking one brings the column back', async () => {
+  await setup(['customers__name']);
+  const plus = () => data().querySelector<HTMLElement>('th[data-group-path="customers"] [data-group-add]');
+  await userEvent.click(plus()!);
+  const dialog = await screen.findByRole('dialog', { name: 'Customers' });
+  await userEvent.click(within(dialog).getByRole('option', { name: /^name/i }));
+  await waitFor(() => expect(columns()).not.toContain('customers__name'));
+  // The title cell went with its last column; the panel and the focus in it stay.
+  await waitFor(() => expect(plus()).toBeNull());
+  expect(screen.getByRole('dialog', { name: 'Customers' })).toBe(dialog);
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  await userEvent.click(within(dialog).getByRole('option', { name: /^email/i }));
+  await waitFor(() => expect(columns()).toContain('customers__email'));
+  await waitFor(() => expect(plus()).toHaveAttribute('aria-expanded', 'true'));
+  // Escape gives focus to the (+) the cell has now.
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Customers' })).toBeNull());
+  expect(plus()).toHaveFocus();
+});
+
+test('Escape in a (+) panel whose data mart has no column left gives focus to the grid', async () => {
+  await setup(['customers__name']);
+  await userEvent.click(data().querySelector<HTMLElement>('th[data-group-path="customers"] [data-group-add]')!);
+  const dialog = await screen.findByRole('dialog', { name: 'Customers' });
+  await userEvent.click(within(dialog).getByRole('option', { name: /^name/i }));
+  await waitFor(() => expect(data().querySelector('th[data-group-path="customers"]')).toBeNull());
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Customers' })).toBeNull());
+  expect(data().querySelector('[data-scroll-root]')).toHaveFocus();
+});
+
+test('Tab past the last control of a (+) panel, or Shift+Tab before its first, closes it and focuses the (+)', async () => {
+  await setup(['customers__name']);
+  const plus = () => data().querySelector<HTMLElement>('th[data-group-path="customers"] [data-group-add]')!;
+  for (const back of [false, true]) {
+    await userEvent.click(plus());
+    const dialog = await screen.findByRole('dialog', { name: 'Customers' });
+    const stops = [...dialog.querySelectorAll<HTMLElement>('input, button, [tabindex="0"]')].filter((n) => n.tabIndex >= 0 && !(n as HTMLButtonElement).disabled);
+    act(() => stops[back ? 0 : stops.length - 1]!.focus());
+    await userEvent.tab({ shift: back });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Customers' })).toBeNull());
+    expect(plus()).toHaveFocus();
+  }
+});
+
+test('a (+) panel whose data mart got a column back is placed by the new (+): a window resize keeps it open', async () => {
+  await setup(['customers__name']);
+  const plus = () => data().querySelector<HTMLElement>('th[data-group-path="customers"] [data-group-add]');
+  await userEvent.click(plus()!);
+  const dialog = await screen.findByRole('dialog', { name: 'Customers' });
+  await userEvent.click(within(dialog).getByRole('option', { name: /^name/i }));
+  await waitFor(() => expect(plus()).toBeNull());
+  await userEvent.click(within(dialog).getByRole('option', { name: /^name/i }));
+  await waitFor(() => expect(plus()).toHaveAttribute('aria-expanded', 'true'));
+  act(() => { window.dispatchEvent(new Event('resize')); });
+  expect(screen.getByRole('dialog', { name: 'Customers' })).toBe(dialog);
+  // With no (+) on the page, a resize closes it: there is nothing to place it by.
+  await userEvent.click(within(dialog).getByRole('option', { name: /^name/i }));
+  await waitFor(() => expect(plus()).toBeNull());
+  act(() => { window.dispatchEvent(new Event('resize')); });
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Customers' })).toBeNull());
+});
+
+test('focus moved out of a (+) panel closes it', async () => {
+  await setup(['customers__name']);
+  await userEvent.click(data().querySelector<HTMLElement>('th[data-group-path="customers"] [data-group-add]')!);
+  const dialog = await screen.findByRole('dialog', { name: 'Customers' });
+  const outside = document.createElement('button');
+  document.body.append(outside);
+  try {
+    // Focus moving on to a control outside the panel, as Tab past its last control does.
+    act(() => outside.focus());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Customers' })).toBeNull());
+    expect(outside).toHaveFocus();
+    expect(dialog).not.toBeInTheDocument();
+  } finally { outside.remove(); }
 });
 
 test('a data mart on a path with no column is listed after the shown ones, and ticking its field adds the column', async () => {
