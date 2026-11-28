@@ -227,8 +227,10 @@ describe('the rule badges next to the config button', () => {
     expect(filterBadge).toHaveAttribute('aria-expanded', 'false');
     expect(within(slot).getByRole('button', { name: 'Configure data' }).compareDocumentPosition(filterBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(data().querySelector('th[data-group-path] .dm-rule-badge')).toBeNull();
-    // Its only popup is the (+) that opens the mart's fields.
-    expect([...data().querySelectorAll('th[data-group-path] [aria-haspopup]')].every((b) => b.hasAttribute('data-group-add'))).toBe(true);
+    // Each title cell's only popup is the (+) that opens the mart's fields.
+    const cells = [...data().querySelectorAll('th[data-group-path]')];
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) expect([...cell.querySelectorAll('[aria-haspopup]')].map((b) => b.getAttribute('data-group-add'))).toEqual([cell.getAttribute('data-group-path')]);
   });
 
   test('a click lists one row per field as "mart · field", with the mart icon, then a separator and Remove filters', async () => {
