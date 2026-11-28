@@ -38,10 +38,17 @@ test('a post-join rule on a joined field is a crossing', () => {
   expect(mainOnly(schema, filters)).toBe(false);
 });
 
-test('a rule on a calculated field leaves the main card partial', () => {
-  expect(cardRules(schema, [calc], 'main').get('')).toEqual({ martId: 'main', rules: [], partial: true });
-  expect(cardRules(schema, [calc, status], 'main').get('')).toEqual({ martId: 'main', rules: [status], partial: true });
-  expect(mainOnly(schema, [calc])).toBe(false);
+test('a rule on a row-level calculated field is a main-card rule like a plain one', () => {
+  expect(cardRules(schema, [calc], 'main').get('')).toEqual({ martId: 'main', rules: [calc], partial: false });
+  expect(cardRules(schema, [calc, status], 'main').get('')).toEqual({ martId: 'main', rules: [calc, status], partial: false });
+  expect(mainOnly(schema, [calc])).toBe(true);
+});
+
+test('a rule on a metric-level calculated field leaves the main card partial', () => {
+  const metricSchema = [...schema, { ...base, name: 'metric', isCalculated: true, calculatedLevel: 'metric' as const }];
+  const metric: TraverseFilter = { column: 'metric', operator: 'gt', value: 1 };
+  expect(cardRules(metricSchema, [metric, status], 'main').get('')).toEqual({ martId: 'main', rules: [status], partial: true });
+  expect(mainOnly(metricSchema, [metric])).toBe(false);
 });
 
 test('a HAVING rule is counted by no card', () => {

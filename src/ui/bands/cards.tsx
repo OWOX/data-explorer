@@ -96,7 +96,7 @@ export function SourceCard({
   );
 }
 
-const PARTIAL_NOTE = 'Filters on calculated fields are not counted.';
+const PARTIAL_NOTE = 'Some filters on this data mart are not counted.';
 
 /**
  * The row count of a card. The unfiltered `count` is shown unless `filtered` carries a state: then the badge shows the rows the card's

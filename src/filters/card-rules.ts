@@ -1,3 +1,4 @@
+import { isCalculatedMetric } from '../model/aggregation';
 import type { Schema } from '../model/types';
 import type { TraverseFilter } from '../sdk/types';
 
@@ -32,7 +33,8 @@ export function cardRules(schema: Schema, filters: readonly TraverseFilter[], ma
       } else e.partial = true;
     } else if (field && !field.joined) {
       const e = entry('', mainId);
-      if (field.isCalculated) e.partial = true;
+      // A row-level calculated field is filtered in WHERE like a plain column; a metric-level one goes to HAVING and is not counted here.
+      if (field.isCalculated && isCalculatedMetric(field)) e.partial = true;
       else e.rules.push(f);
     }
   }
@@ -44,6 +46,6 @@ export function mainOnly(schema: Schema, filters: readonly TraverseFilter[]): bo
   return filters.every((f) => {
     if (f.function || f.placement === 'pre-join') return true;
     const field = schema.find((x) => x.name === f.column);
-    return !!field && !field.joined && !field.isCalculated;
+    return !!field && !field.joined && !(field.isCalculated && isCalculatedMetric(field));
   });
 }
