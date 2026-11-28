@@ -107,7 +107,7 @@ type Query = { dataKey: string; columns: string[]; key: string };
  * `paused` keeps the key (and the rows) but reads nothing; what was read for a key is not read again when the pause ends.
  * `model`: the model version the read was made under. The grid's own version counters restart on a remount, so a reloaded mart must not match an entry read before the reload.
  * `own`: the main data mart's non-calculated field names. In a plain read such a column adds no join and no grouping, so showing a new one keeps the count (a joined or calculated column asks again).
- * `exact`: this read names a calculated field. OWOX may group such a read (it does when the formula aggregates), so its count is reused only by a read of the same columns (it is not part of any key).
+ * `exact`: this read selects a calculated field as a column, or filters on a metric-level one. OWOX may group such a read (it does when the formula aggregates), so its count is reused only by a read of the same columns (it is not part of any key). A filter on a row-level calculated field alone is a WHERE rule like a plain column and does not make a read exact.
  */
 export function useMartRows(martId: string, options: TraverseOptions | null, version: number, paused = false, exact = false, model = 0, own: ReadonlySet<string> = NO_OWN) {
   const { ctx } = useServices();

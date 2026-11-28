@@ -70,16 +70,15 @@ test('a filter on a main field sends the rule at path "" and reads no scorecard'
   expect(t.scoreReads()).toHaveLength(0);
 });
 
-test('a main filter with a calculated-field filter is partial, and the grid total goes to no card', async () => {
+test('a main filter with a row-level calculated-field filter sends both rules, not partial, and the total goes to the filtered count', async () => {
   const t = await setup({ ...plain, filters: { ...paid, margin: { field: 'margin', op: 'gt', value: 1 } } }, { calc: true, wired: true });
   t.mount();
   await waitFor(rowsShown);
   await calm();
-  expect(last(t).get('')).toEqual(expect.objectContaining({ partial: true }));
-  expect(t.spies.onFilteredTotal).not.toHaveBeenCalled();
+  expect(last(t).get('')).toEqual({ martId: 'orders', rules: [expect.objectContaining({ column: 'status' }), expect.objectContaining({ column: 'margin' })], partial: false });
   expect(t.spies.onCount).not.toHaveBeenCalled();
   expect(t.filteredReads()).toHaveLength(0);
-  expect(t.counts.current!.filtered.get('')).toEqual({ partial: true });
+  expect(t.counts.current!.filtered.get('')).toEqual({ state: expect.objectContaining({ state: 'ok' }), partial: false });
 });
 
 test('a slice on a joined field sends its path with the renamed column', async () => {
@@ -169,6 +168,17 @@ test('a main filter in a plain Table sends the grid read alone, and the card tak
   await calm();
   expect(t.filteredReads()).toHaveLength(0);
   expect(t.queries.filter((q) => q.filter?.length && !isCardRead(q))).toHaveLength(1);
+  expect((mainCard(t) as { value: number }).value).toBe(await t.total(last(t).get('')!.rules));
+});
+
+test('a plain Table filtered on a row-level calculated field sends the rule at "" and the grid total fills the main card', async () => {
+  const t = await setup({ ...plain, filters: { margin: { field: 'margin', op: 'is_blank', value: '' } } }, { calc: true, wired: true });
+  t.mount();
+  await waitFor(() => expect(mainCard(t)).toEqual({ state: 'ok', value: expect.any(Number), unique: true }));
+  await calm();
+  expect(last(t).get('')).toEqual({ martId: 'orders', rules: [expect.objectContaining({ column: 'margin', operator: 'is_blank' })], partial: false });
+  expect(t.queries.some((q) => q.limit === 1 && q.includeTotalRowCount && q.filter?.length)).toBe(false);
+  expect(t.filteredReads()).toHaveLength(0);
   expect((mainCard(t) as { value: number }).value).toBe(await t.total(last(t).get('')!.rules));
 });
 

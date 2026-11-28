@@ -398,6 +398,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     return () => ro?.disconnect();
   }, [charts]);
   const calculated = useMemo(() => new Set(schema.filter((f) => f.isCalculated).map((f) => f.name)), [schema]);
+  const calculatedMetrics = useMemo(() => new Set(schema.filter(isCalculatedMetric).map((f) => f.name)), [schema]);
   // Opening Export in Charts reads the grid's rows for that query, so Copy to clipboard and Copy SQL work there; a later change to the query pauses it again.
   // While the menu is open it follows the query (an Undo there reads again); reopening it after a failed read tries again.
   const [exportFor, setExportFor] = useState<typeof asked | undefined>(undefined);
@@ -406,7 +407,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
   if (blocked && exportOpen) setExportOpen(false);
   // The mart's own stored columns, the hidden ones a read names (its key) included: none adds a join or a grouping.
   const ownPlain = useMemo(() => new Set([...native.filter((f) => !f.isCalculated), ...(native.hiddenFields ?? [])].map((f) => f.name)), [native]);
-  const { rows: read, loading: reading, error, hasMore, run, errorRunId, total, counted } = useMartRows(martId, asked, version + rowsRetry, charts && !exportOpen && exportFor !== asked, !!asked?.column?.some((c) => calculated.has(c)) || !!asked?.filter?.some((r) => calculated.has(r.column)), modelVersion, ownPlain);
+  const { rows: read, loading: reading, error, hasMore, run, errorRunId, total, counted } = useMartRows(martId, asked, version + rowsRetry, charts && !exportOpen && exportFor !== asked, !!asked?.column?.some((c) => calculated.has(c)) || !!asked?.filter?.some((r) => calculatedMetrics.has(r.column)), modelVersion, ownPlain);
   const failed = !!error;
   const onExportOpen = (open: boolean) => {
     setExportOpen(open);

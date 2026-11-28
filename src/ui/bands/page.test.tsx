@@ -1214,6 +1214,27 @@ describe('remembered folds', () => {
     await waitFor(() => expect(filteredCounts().length).toBeGreaterThan(0));
   });
 
+  test('in Grid, a filter on a row-level calculated field gives the main card the filtered count, with no note', async () => {
+    function SaveCalcFilter() {
+      const [, dispatch] = useStore();
+      useEffect(() => { dispatch({ type: 'saveGrid', martId: 'orders', grid: { columns: ['id', 'status'], filters: { margin: { field: 'margin', op: 'gt', value: 1 } }, sorts: null, limit: 200 } }); }, [dispatch]);
+      return null;
+    }
+    const fixtures = demoFixtures();
+    fixtures.marts.find((m) => m.id === 'orders')!.fields.push({ name: 'margin', type: 'NUMERIC', alias: 'Margin', calculated: { level: 'column' } } as never);
+    const calls: { id: string; o: Parameters<Mock['owox']['dataMarts']['traverseData']>[1] }[] = [];
+    const spy = overrideTraverse((real) => (id, o) => { calls.push({ id, o }); return real(id, o); });
+    const base = createMockCtx(fixtures, { latencyMs: 0, keyShown: true });
+    void base.collections('preferences').put('main-mart', { martId: 'orders', sourceKey: null });
+    render(<AppServices ctx={titleSearchOnly(seeded({ 'band-marts': false })(spy(base) as Mock))}><StoreProvider><App /><SaveCalcFilter /></StoreProvider></AppServices>);
+    await waitFor(() => expect(within(data()).getAllByRole('row').length).toBeGreaterThan(1));
+    await settle();
+    const card = () => document.querySelector<HTMLElement>('[data-mart-id="orders"]:not([data-path])')!;
+    await waitFor(() => expect(card().textContent).toMatch(/0 unique records/));
+    expect(card().textContent).not.toMatch(/not counted/);
+    expect(calls.filter((c) => c.id === 'orders' && isCardCount(c.o) && c.o.filter?.length)).toEqual([]);
+  });
+
   test('each click writes the choices to the preferences collection, document "bands"', async () => {
     const puts: unknown[] = [];
     await mountWith((ctx) => ({ ...ctx, collections: <T,>(name: string) => { const c = ctx.collections<T>(name); return name === 'preferences' ? { get: c.get, put: async (id: string, d: T) => { puts.push([id, d]); return c.put(id, d); } } : c; } }));
