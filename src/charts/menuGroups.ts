@@ -11,23 +11,30 @@ import { measureId, type ChartSpec } from './settings';
 /** A field's description as an option's hint; none when it is blank. */
 export const hintOf = (f: Field): { hint?: string } => { const hint = f.description?.trim(); return hint ? { hint } : {}; };
 
-/** Options under their data mart's header, in the grid's group order (main mart first). A mart with none of them has no header. */
-export function groupByMart<T>(cf: ChartFields, items: T[], pathOf: (item: T) => string, option: (item: T) => MenuOption): MenuGroup[] {
+const byLabel = (a: MenuOption, b: MenuOption) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true });
+
+/**
+ * Options under their data mart's header, in the grid's group order (main mart first). A mart with none of them has no header.
+ * Within a group the options run A to Z by label; those `pinned` says so (a Count Unique) come first.
+ */
+export function groupByMart<T>(cf: ChartFields, items: T[], pathOf: (item: T) => string, option: (item: T) => MenuOption, pinned: (item: T) => boolean = () => false): MenuGroup[] {
   return cf.marts.flatMap((m) => {
     const own = items.filter((x) => pathOf(x) === m.aliasPath);
-    return own.length === 0 ? [] : [{ title: m.title || 'Data mart', icon: m.icon, options: own.map(option) }];
+    const sorted = (list: T[]) => list.map(option).sort(byLabel);
+    const options = [...sorted(own.filter(pinned)), ...sorted(own.filter((x) => !pinned(x)))];
+    return own.length === 0 ? [] : [{ title: m.title || 'Data mart', icon: m.icon, options }];
   });
 }
 
 /** Fields (dimensions, dates) under their data mart: a field shows its own label, the header says whose it is. */
 export const fieldGroups = (cf: ChartFields, fields: Field[]): MenuGroup[] => groupByMart(cf, fields, pathOf, (f) => ({ value: f.name, label: fieldLabel(f), ...hintOf(f) }));
 
-/** Measures under their data mart, each under the id it is saved as. A Count Unique row is just "Count Unique" in its mart's group. */
+/** Measures under their data mart, each under the id it is saved as. A Count Unique row is just "Count Unique", first in its mart's group. */
 export const measureGroups = (cf: ChartFields, list: Measure[]): MenuGroup[] => groupByMart(cf, list, measurePath, (m) => ({
   value: measureId(m),
   label: m.kind === 'records' ? 'Count Unique' : metricLabel(m.metric),
   ...(m.kind === 'records' ? {} : hintOf(m.metric.field)),
-}));
+}), (m) => m.kind === 'records');
 
 /** The title the chart menus give a data mart's group (the grid tab's title); the main mart's has `aliasPath` ''. */
 export const martTitleOf = (cf: ChartFields, aliasPath: string): string => cf.marts.find((m) => m.aliasPath === aliasPath)?.title || '';

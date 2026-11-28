@@ -28,6 +28,13 @@ test('a field shows its own label and a Count Unique sits in its mart group', ()
   expect(groups[1]!.options.map((o) => o.label)).toEqual(['Count Unique', 'org__size · Sum']);
 });
 
+test('within a group the options run A to Z by label, Count Unique first', () => {
+  const mixed = [f('id', 'string', { isPrimaryKey: true }), f('zeta', 'number'), f('Beta', 'number'), f('region', 'string'), f('Alpha', 'string'), f('city', 'string')];
+  const c = chartFields(mixed, mixed.map((x) => x.name), NO_AGGREGATION, 'M', [''], undefined, { '': 'Contacts' });
+  expect(fieldGroups(c, c.dimensions)[0]!.options.map((o) => o.label)).toEqual(['Alpha', 'city', 'region']);
+  expect(measureGroups(c, measuresOf(c))[0]!.options.map((o) => o.label)).toEqual(['Count Unique', 'Beta · Sum', 'zeta · Sum']);
+});
+
 test('a mart with none of the fields has no group', () => {
   expect(fieldGroups(cf, [schema[2]!]).map((g) => g.title)).toEqual(['Contacts']);
 });
