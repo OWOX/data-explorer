@@ -563,6 +563,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
   const head = useRef<HTMLTableSectionElement>(null);
   // The fields panel a group cell's (+) opened, by the mart's path. Held here, not in the cell: unticking the mart's last column takes the cell away.
   const [addFields, setAddFields] = useState<{ path: string; anchor: HTMLElement } | null>(null);
+  const reanchorAddFields = useCallback((b: HTMLElement) => setAddFields((cur) => (cur && cur.anchor !== b && b.dataset.groupAdd === cur.path ? { ...cur, anchor: b } : cur)), []);
   const addButton = useCallback(() => (addFields ? head.current?.querySelector<HTMLElement>(`[data-group-add="${CSS.escape(addFields.path)}"]`) ?? null : null), [addFields]);
   const remove = (g: { id: string; path: string; main: boolean }) => {
     // Taking the main mart away promotes the next one and the grid remounts (DataBand keys it by mart): the new grid focuses its config button.
@@ -859,7 +860,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
                       <span data-title-text="" className="truncate">{g.title}</span>
                       {g.description?.trim() && <span className="dm-reveal"><Hint text={g.description} label={`About ${g.title}`} /></span>}
                       <span aria-hidden className="min-w-0 flex-1" />
-                      {configByPath.has(g.path) && <GroupFieldsButton path={g.path} title={g.title} expanded={addFields?.path === g.path} onToggle={(b) => setAddFields((cur) => (cur?.path === g.path ? null : { path: g.path, anchor: b }))} />}
+                      {configByPath.has(g.path) && <GroupFieldsButton path={g.path} title={g.title} expanded={addFields?.path === g.path} onToggle={(b) => setAddFields((cur) => (cur?.path === g.path ? null : { path: g.path, anchor: b }))} onMount={reanchorAddFields} />}
                     </div>
                   </th>
                 ))}
