@@ -9,67 +9,22 @@ concurrency:
   group: deploy-owox-app
   cancel-in-progress: false
 jobs:
-  # The Test workflow runs on every push to main. A release of a commit it already passed skips the tests.
-  tested:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      passed: ${{ steps.find.outputs.passed }}
-    steps:
-      - id: find
-        env:
-          GH_TOKEN: ${{ github.token }}
-        # Only a push run on main counts. One still in progress is waited for, up to 20 minutes.
-        # A failed one, or one still unfinished after the wait, stops the deploy. No run at all runs the tests here.
-        run: |
-          passed=false
-          running=false
-          for attempt in $(seq 1 60); do
-            # A failed lookup is tried again. If none ever answers, the tests run here.
-            if ! runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --event push --branch main --commit "$GITHUB_SHA" --json status,conclusion); then
-              sleep 20
-              continue
-            fi
-            if jq -e 'any(.[]; .conclusion == "success")' <<<"$runs" >/dev/null; then
-              passed=true
-              running=false
-              break
-            fi
-            if jq -e 'any(.[]; .status != "completed")' <<<"$runs" >/dev/null; then
-              running=true
-              sleep 20
-              continue
-            fi
-            running=false
-            # A cancelled run says nothing about the commit, so it counts as no run. Any other ending is a failure.
-            if jq -e 'any(.[]; .conclusion != "success" and .conclusion != "cancelled")' <<<"$runs" >/dev/null; then
-              echo "::error::The Test run for $GITHUB_SHA failed on main. Fix the commit, or re-run that Test run until it passes, then re-run this deploy."
-              exit 1
-            fi
-            # A release published right after the push can arrive before GitHub lists the run, so an empty answer is asked again for a minute.
-            if [ "$attempt" -ge 4 ]; then
-              break
-            fi
-            sleep 20
-          done
-          # Running the tests here while the run on main is unfinished could deploy a commit that then fails on main.
-          if [ "$running" = true ]; then
-            echo "::error::The Test run for $GITHUB_SHA is still running on main. Re-run this deploy when it finishes."
-            exit 1
-          fi
-          echo "passed=$passed" >> "$GITHUB_OUTPUT"
   test:
-    needs: tested
-    if: needs.tested.outputs.passed != 'true'
-    uses: ./.github/workflows/test.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.2'
+          cache: npm
+      - run: npm ci
+      - run: npm test
   # A job of its own: a failed deploy is re-run without the tests.
   deploy:
-    needs: [tested, test]
-    # A skipped test job would skip this one too, so the condition names the two ways the commit counts as tested.
-    if: ${{ !cancelled() && (needs.tested.outputs.passed == 'true' || needs.test.result == 'success') }}
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Holds VOID_TOKEN and accepts only main and v* tags, so a pushed branch cannot deploy to production.
