@@ -108,6 +108,12 @@ export function forgetSheetSources(ctx: Ctx) {
   cacheOf(ctx).clear();
 }
 
+const wantedOf = perCtx(() => new Set<string>());
+/** A Cmd+click needed this data mart's sheet rows: from now on, for the session, the grid's plain reads of it name the row number. */
+export const wantSheetRows = (ctx: Ctx, martId: string) => { wantedOf(ctx).add(martId); };
+/** Whether the grid's reads of a data mart name its sheet row number. False until the first Cmd+click that needed it. */
+export const sheetRowsWanted = (ctx: Ctx, martId: string): boolean => wantedOf(ctx).has(martId);
+
 /** A row number as the grid's row holds it: a positive whole number, or null (no value, or several rows rolled into one cell). */
 export function sheetRowOf(value: unknown): number | null {
   const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
