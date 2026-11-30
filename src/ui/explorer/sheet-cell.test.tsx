@@ -69,6 +69,24 @@ test('Cmd+click on a URL cell that no Google Sheets document backs still opens t
   expect(within(document.body).queryByText(/is not backed by a Google Sheets document\./)).toBeNull();
 });
 
+test('Cmd+click on a URL cell of a Google Sheets data mart with no sheet row opens the URL', async () => {
+  const fixtures = demoFixtures();
+  const orders = fixtures.marts.find((m) => m.id === 'orders')!;
+  orders.rows.forEach((r) => { r.status = LINK; });
+  // The connector's key is missing, so no row of the sheet can be named.
+  orders.sheet = { spreadsheetId: 'abc', sheetName: 'Orders', gid: 77, headers: orders.fields.map((f) => f.name) };
+  orders.connectorSourceName = 'GoogleSheets';
+  const open = vi.fn(async () => {});
+  const mock = createMockCtx(fixtures, { latencyMs: 0 });
+  render(<AppServices ctx={{ ...mock, ui: { ...mock.ui, openExternal: open } }}><StoreProvider><App /></StoreProvider></AppServices>);
+  await waitFor(() => expect(cells('status').length).toBeGreaterThan(2));
+  cmdClick(within(cells('status')[0]!).getByRole('link'));
+  await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(LINK));
+  cmdClick(cells(plainColumn())[0]!);
+  expect(await within(document.body).findByText(/This row has no sheet row number/)).toBeInTheDocument();
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
 test('the second click of a Cmd double click opens nothing more', async () => {
   const { open } = await setup(true);
   const cell = cells(plainColumn())[0]!;

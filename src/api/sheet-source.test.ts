@@ -1,5 +1,5 @@
 import { stubCtx } from './test-ctx';
-import { rangeStartColumn, SHEET_SOURCE_TTL_MS, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from './sheet-source';
+import { joinedSheetRowOf, rangeStartColumn, SHEET_SOURCE_TTL_MS, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from './sheet-source';
 
 const detail = (configuration: Record<string, unknown>, name = 'GoogleSheets') => ({ id: 'm', definition: { connector: { source: { name, configuration: [configuration] } } } });
 const TABS = [{ value: 'First', url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=0' }, { value: 'Orders', url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=77' }];
@@ -72,4 +72,14 @@ test('a read is kept for five minutes, then asked again', async () => {
     await sheetSourceOf(ctx, 'm');
     expect(ctx.owox.getJson).toHaveBeenCalledTimes(2);
   } finally { vi.useRealTimers(); }
+});
+
+test('a joined cell names a sheet row only when its join lists one row number', () => {
+  const field = (aggregateFunction?: string) => ({ name: 'customers__row', joined: { aggregateFunction } });
+  expect(joinedSheetRowOf(field('STRING_AGG'), { customers__row: '5' })).toBe(5);
+  expect(joinedSheetRowOf(field('STRING_AGG'), { customers__row: '5, 7' })).toBeNull();
+  // A sum, a maximum or a sample of several rows is a whole number that may be no row of the value.
+  for (const fn of ['SUM', 'MAX', 'MIN', 'ANY_VALUE', undefined]) expect(joinedSheetRowOf(field(fn), { customers__row: 5 })).toBeNull();
+  expect(joinedSheetRowOf(field('STRING_AGG'), {})).toBeNull();
+  expect(joinedSheetRowOf(undefined, { customers__row: '5' })).toBeNull();
 });

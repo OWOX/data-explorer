@@ -105,6 +105,15 @@ export function sheetRowOf(value: unknown): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+/**
+ * The sheet row of a joined cell, from the joined data mart's row-number field as the grid's row holds it. A joined cell may hold several joined rows
+ * rolled into one, and only a join that lists the row numbers (STRING_AGG) shows that there is exactly one: a sum, a minimum or a sample of several rows
+ * is a whole number too, and would name a row that does not hold the value.
+ */
+export function joinedSheetRowOf(rowField: { name: string; joined?: { aggregateFunction?: string } } | undefined, row: Record<string, unknown>): number | null {
+  return rowField?.joined?.aggregateFunction === 'STRING_AGG' ? sheetRowOf(row[rowField.name]) : null;
+}
+
 /** How exact a link is: the cell, its whole row (the field's column is not known), or the spreadsheet (the tab is not known). */
 export type SheetLink = { url: string; at: 'cell' | 'row' | 'sheet' };
 
