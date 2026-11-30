@@ -890,12 +890,10 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     const done = (text?: string) => { setSheetPending(null); setNote((cur) => (cur === p.waiting ? (text ? { text } : null) : cur)); };
     // The rows went away before the numbers came: the click opens nothing, and says so unless the grid already shows why.
     if (error || blocked || charts) { done(error || blocked ? undefined : 'The sheet rows were not read: the table was left before they arrived. Cmd+click the cell again.'); return; }
-    // Still the rows read before the click, or the read is out.
-    if (reading || !rows || asked !== query || rows.some((r) => !(SHEET_ROW_FIELD in r))) {
-      // The view changed to one that cannot carry the number: nothing more will arrive.
-      if (asked === query && !reading && !asked?.column?.includes(SHEET_ROW_FIELD)) done('The sheet rows could not be read for this view. Cmd+click the cell again.');
-      return;
-    }
+    // The read is out. Once it is back its rows are the ones the current query asked for: a row that then lacks the number ends the wait below, it does not prolong it.
+    if (reading || !rows || asked !== query) return;
+    // The view changed to one that cannot carry the number: nothing more will arrive.
+    if (!asked?.column?.includes(SHEET_ROW_FIELD)) { done('The sheet rows could not be read for this view. Cmd+click the cell again.'); return; }
     // The clicked row among the new rows: by its key, or with no key by every value it had.
     const by = latestSheet.current.pks.length ? latestSheet.current.pks : Object.keys(p.row);
     const found = rows.filter((r) => by.every((k) => JSON.stringify(r[k]) === JSON.stringify(p.row[k])));

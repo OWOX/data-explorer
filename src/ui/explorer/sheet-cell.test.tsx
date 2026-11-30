@@ -157,7 +157,7 @@ test('Cmd+click opens no record in the Row band, on a sheet data mart or any oth
     cmdClick(cells(plainColumn())[1]!);
     if (sheet) await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
     await new Promise((r) => setTimeout(r, 300));
-    expect(document.getElementById('band-row')?.textContent ?? '').not.toMatch(/Referenced by/);
+    expect(document.getElementById('band-row')).toHaveTextContent('Select a row.');
     expect(document.querySelector('#band-row [data-record], #band-row dl, #band-row table')).toBeNull();
     cleanup();
   }

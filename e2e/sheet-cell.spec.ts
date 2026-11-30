@@ -49,18 +49,19 @@ test('a Cmd+click leaves an open record as it is', async ({ page }) => {
 });
 
 test('the notice and the progress bar stay up for as long as the read takes', async ({ page }) => {
-  // Three slow steps in a row (the definition, the sheet's tab and columns, the rows): well past the 6 s a notice normally stays.
-  await page.goto('/?mock&sheetmart&latency=2600');
-  await expect(cellAt(page, 2, 1)).toBeVisible({ timeout: 30_000 });
+  test.setTimeout(180_000);
+  // One read alone (the data mart's definition, the first step after the click) outlasts the 6 s a notice normally stays, so the same notice is still up after it.
+  await page.goto('/?mock&sheetmart&latency=6500');
+  await expect(cellAt(page, 2, 1)).toBeVisible({ timeout: 90_000 });
   // The grid's own first reads are over.
-  await expect(page.locator('#band-data [role=progressbar]')).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.locator('#band-data [role=progressbar]')).toHaveCount(0, { timeout: 90_000 });
   await cellAt(page, 2, 1).click(cmd);
   await expect(notice(page)).toBeVisible();
-  await page.waitForTimeout(6700);
+  await page.waitForTimeout(6300);
   expect(await opened(page)).toEqual([]);
   await expect(notice(page)).toBeVisible();
   await expect(bar(page)).toBeVisible();
-  await expect.poll(() => opened(page), { timeout: 20_000 }).toHaveLength(1);
+  await expect.poll(() => opened(page), { timeout: 60_000 }).toHaveLength(1);
   await expect(notice(page)).toHaveCount(0);
   await expect(bar(page)).toHaveCount(0);
 });
