@@ -114,13 +114,19 @@ export function joinedSheetRowOf(rowField: { name: string; joined?: { aggregateF
   return rowField?.joined?.aggregateFunction === 'STRING_AGG' ? sheetRowOf(row[rowField.name]) : null;
 }
 
-/** How exact a link is: the cell, its whole row (the field's column is not known), or the spreadsheet (the tab is not known). */
-export type SheetLink = { url: string; at: 'cell' | 'row' | 'sheet' };
+/** How exact a link is: the cell, its whole column (the value is rolled up from several rows), its whole row or the tab (the field's column is not known), or the spreadsheet (the tab is not known). */
+export type SheetLink = { url: string; at: 'cell' | 'column' | 'row' | 'tab' | 'sheet' };
 
-/** The link that opens the sheet on the cell a field's value was imported from. `field` is the field's name in its own data mart. */
-export function sheetCellLink(source: SheetSource, field: string, row: number): SheetLink {
+/**
+ * The link that opens the sheet on the cell a field's value was imported from. `field` is the field's name in its own data mart.
+ * With no `row` (an aggregated value has none) the field's whole column is selected.
+ */
+export function sheetCellLink(source: SheetSource, field: string, row: number | null): SheetLink {
   const base = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(source.spreadsheetId)}/edit`;
   if (source.sheetId === null) return { url: base, at: 'sheet' };
+  const tab = `${base}#gid=${source.sheetId}`;
   const column = source.columns?.get(field);
-  return column ? { url: `${base}#gid=${source.sheetId}&range=${columnLetter(column - 1)}${row}`, at: 'cell' } : { url: `${base}#gid=${source.sheetId}&range=${row}:${row}`, at: 'row' };
+  const letter = column ? columnLetter(column - 1) : null;
+  if (row === null) return letter ? { url: `${tab}&range=${letter}:${letter}`, at: 'column' } : { url: tab, at: 'tab' };
+  return letter ? { url: `${tab}&range=${letter}${row}`, at: 'cell' } : { url: `${tab}&range=${row}:${row}`, at: 'row' };
 }

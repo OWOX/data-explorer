@@ -34,6 +34,9 @@ test('the source of a Google Sheets data mart: its spreadsheet, the tab gid and 
   await sheetSourceOf(ctx, 'm');
   expect(ctx.owox.getJson).toHaveBeenCalledTimes(1);
   expect(sheetCellLink(source!, 'status', 9)).toEqual({ url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=77&range=E9', at: 'cell' });
+  // No row: the whole column, or the tab when the column is not known either.
+  expect(sheetCellLink(source!, 'status', null)).toEqual({ url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=77&range=E:E', at: 'column' });
+  expect(sheetCellLink(source!, 'gone', null)).toEqual({ url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=77', at: 'tab' });
   expect(sheetCellLink(source!, '_owox_row_number', 9)).toEqual({ url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=77&range=9:9', at: 'row' });
 });
 

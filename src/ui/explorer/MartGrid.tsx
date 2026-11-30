@@ -827,28 +827,25 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     const href = linkOf(rawText(row[o.key]));
     const say = (text: string) => { if (href) void ctx.ui.openExternal(href).catch(() => undefined); else setNote({ text }); };
     const id = f.joined?.martId ?? martId;
-    // A function's result, a date bucket, a Unique Count and a calculated field are computed: no sheet cell holds them.
-    const stored = o.unique === undefined && !o.fn && !o.bucket && !f.isCalculated;
+    // A Unique Count and a calculated field are computed from no one column of the sheet.
+    const stored = o.unique === undefined && !f.isCalculated;
     let source: SheetSource | null;
     try { source = stored ? await sheetSourceOf(ctx, id, model.marts.get(id)?.connectorName) : null; } catch (e) { say(`The Google Sheets source of "${title}" could not be read: ${errorMessage(e)}`); return; }
     if (!source) { say(`"${title}" is not backed by a Google Sheets document.`); return; }
-    // A join that counts the joined rows shows a number no cell holds.
-    if (/^COUNT/i.test(f.joined?.aggregateFunction ?? '')) { say(`"${title}" counts the joined rows: no cell of the sheet holds it.`); return; }
-    if (grouped) { say('A grouped row is not one row of the sheet. Remove the aggregations to open a cell in Google Sheets.'); return; }
+    // An aggregated value comes from several rows of the sheet: a function's result, a date bucket, any cell of a grouped row, a join that counts its rows.
+    const aggregated = !!o.fn || !!o.bucket || grouped || /^COUNT/i.test(f.joined?.aggregateFunction ?? '');
     // The sheet row is the data mart's key: the main mart's is read with every row, a joined mart's only as a shown column.
     const path = f.joined?.aliasPath;
     const rowField = f.joined ? schema.find((x) => !!x.joined && x.joined.aliasPath === path && (x.joined.originalName ?? x.name) === SHEET_ROW_FIELD) : undefined;
-    const n = f.joined ? joinedSheetRowOf(rowField, row) : sheetRowOf(row[SHEET_ROW_FIELD]);
-    if (n === null) {
-      say(f.joined
-        ? `"${title}" opens in Google Sheets only when the join lists ${rowField ? `"${columnTitle(rowField)}"` : `the "${SHEET_ROW_FIELD}" field of ${f.joined.label}`} (String agg), that column is shown, and the cell holds one row.`
-        : `This row has no sheet row number: "${SHEET_ROW_FIELD}" is not the data mart's key.`);
-      return;
-    }
+    const n = aggregated ? null : f.joined ? joinedSheetRowOf(rowField, row) : sheetRowOf(row[SHEET_ROW_FIELD]);
+    // A main data mart's own row is one row of the sheet: with no number for it, nothing can be named.
+    if (n === null && !aggregated && !f.joined) { say(`This row has no sheet row number: "${SHEET_ROW_FIELD}" is not the data mart's key.`); return; }
     const name = f.joined ? (f.joined.originalName ?? f.name) : f.name;
+    // With no row (an aggregated value, or a joined cell that may hold several joined rows) the sheet opens with the field's whole column selected.
     const link = sheetCellLink(source, name, n);
-    if (link.at === 'sheet') say('The sheet\'s tab could not be read (the lookup needs the Editor role): the spreadsheet opens without the cell.');
-    else if (link.at === 'row' && !isSheetTechnicalField(name)) say(`The sheet column of "${title}" was not found: its row opens instead.`);
+    const note = link.at === 'sheet' ? 'The sheet\'s tab could not be read (the lookup needs the Editor role): the spreadsheet opens without the cell.'
+      : link.at === 'tab' || (link.at === 'row' && !isSheetTechnicalField(name)) ? `The sheet column of "${title}" was not found: its ${link.at === 'tab' ? 'tab' : 'row'} opens instead.` : null;
+    if (note) setNote({ text: note });
     await ctx.ui.openExternal(link.url).catch(() => undefined);
   };
   const latest = useLatest({ startDrag, dragOver, pickCell, pickHeader, openRow, openSheetCell, dragMoved });
