@@ -1,0 +1,115 @@
+import { perCtx } from '../sdk/per-ctx';
+import type { Ctx } from '../sdk/types';
+import { columnLetter } from '../ui/explorer/columnLetters';
+import { parseSheetUrl } from './exports';
+
+/** The bundled connector that imports one Google Sheets tab into a data mart. */
+export const SHEETS_CONNECTOR = 'GoogleSheets';
+/** The field that connector always imports: the row's absolute, one-based number in the sheet. */
+export const SHEET_ROW_FIELD = '_owox_row_number';
+/** The connector's own fields: they are columns of the data mart and of no sheet. */
+const TECHNICAL_FIELDS = new Set([SHEET_ROW_FIELD, '_owox_imported_at']);
+export const isSheetTechnicalField = (name: string) => TECHNICAL_FIELDS.has(name);
+
+/** Where a Google Sheets data mart's rows come from. */
+export type SheetSource = {
+  spreadsheetId: string;
+  /** The imported tab's `gid`; null when the tab list could not be read (the lookup needs the Editor role) or has no such tab. */
+  sheetId: number | null;
+  /** The one-based sheet column of each imported field; null when the header row could not be read. */
+  columns: ReadonlyMap<string, number> | null;
+};
+
+type DetailDto = { definition?: { connector?: { source?: { name?: unknown; configuration?: unknown } } } | null };
+type TabDto = { value?: unknown; url?: unknown };
+type NodeDto = { name?: unknown; fields?: { name?: unknown }[] };
+
+const SPREADSHEET_ID = /^[A-Za-z0-9_-]+$/;
+
+/** The id in what the configuration holds: the id itself, or the spreadsheet's URL. */
+function spreadsheetIdOf(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim();
+  return SPREADSHEET_ID.test(text) ? text : (parseSheetUrl(text)?.spreadsheetId ?? null);
+}
+
+const lettersToNumber = (letters: string) => [...letters.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+
+/** The one-based sheet column the configured `Range` starts at: 1 with no range or a rows-only one (`5:20`). */
+export function rangeStartColumn(range: unknown): number {
+  if (typeof range !== 'string') return 1;
+  // `'Tab name'!B5:F` names the tab first; the connector accepts only the imported one there.
+  const grid = range.slice(range.lastIndexOf('!') + 1).trim().replace(/\$/g, '');
+  const letters = /^([A-Za-z]{1,3})\d*(?::[A-Za-z]{1,3}\d*)?$/.exec(grid)?.[1];
+  return letters ? lettersToNumber(letters) : 1;
+}
+
+/** The tab the import reads: the one named exactly as configured, else the one whose name differs only in letter case or surrounding spaces (the OWOX app's rule). */
+function findTab(tabs: TabDto[], name: string): TabDto | undefined {
+  const loose = name.trim().toLowerCase();
+  return tabs.find((t) => t.value === name) ?? tabs.find((t) => typeof t.value === 'string' && t.value.trim().toLowerCase() === loose);
+}
+
+async function read(ctx: Ctx, martId: string): Promise<{ source: SheetSource | null; complete: boolean }> {
+  const detail = await ctx.owox.getJson<DetailDto>(`/api/data-marts/${encodeURIComponent(martId)}`);
+  const from = detail.definition?.connector?.source;
+  if (from?.name !== SHEETS_CONNECTOR) return { source: null, complete: true };
+  // One data mart imports one tab, so its first configuration is the only one.
+  const configuration = (Array.isArray(from.configuration) ? from.configuration[0] : null) as Record<string, unknown> | null;
+  const spreadsheetId = spreadsheetIdOf(configuration?.SpreadsheetId);
+  if (!configuration || !spreadsheetId) throw new Error('The data mart names no spreadsheet');
+  const preview = `/api/connectors/${SHEETS_CONNECTOR}`;
+  // Both lookups read the sheet through OWOX with the data mart's own credential. Either may be refused (they need the Editor role): the link is then less exact, not absent.
+  const [sheetId, columns] = await Promise.all([
+    ctx.owox.postJson<TabDto[]>(`${preview}/options/preview`, { field: 'SheetName', configuration, dataMartId: martId }).then((tabs) => {
+      const tab = Array.isArray(tabs) && typeof configuration.SheetName === 'string' ? findTab(tabs, configuration.SheetName) : undefined;
+      const target = typeof tab?.url === 'string' ? parseSheetUrl(tab.url) : null;
+      // A link to another spreadsheet is not this tab's.
+      return target && target.spreadsheetId === spreadsheetId ? target.sheetId : null;
+    }, () => null),
+    ctx.owox.postJson<NodeDto[]>(`${preview}/fields/preview`, { configuration, dataMartId: martId }).then((nodes) => {
+      const node = Array.isArray(nodes) ? (nodes.find((n) => n.name === 'sheet') ?? nodes[0]) : undefined;
+      if (!Array.isArray(node?.fields)) return null;
+      // The preview lists one field per column of the range, in sheet order (a blank header is `column_<n>`), next to the connector's own fields.
+      const names = node.fields.map((f) => f.name).filter((n): n is string => typeof n === 'string' && !TECHNICAL_FIELDS.has(n));
+      const start = rangeStartColumn(configuration.Range);
+      return new Map(names.map((n, i) => [n, start + i]));
+    }, () => null),
+  ]);
+  return { source: { spreadsheetId, sheetId, columns }, complete: sheetId !== null && columns !== null };
+}
+
+const cacheOf = perCtx(() => new Map<string, Promise<SheetSource | null>>());
+
+/**
+ * The Google Sheets tab a data mart is imported from, or null when it is not such a data mart. Read on the first ask and kept for the session;
+ * a failed read, and one that could not find the tab or the columns, is asked again next time.
+ * `connectorName` is what the data mart list says: any other connector answers at once, with no request.
+ */
+export function sheetSourceOf(ctx: Ctx, martId: string, connectorName?: string): Promise<SheetSource | null> {
+  if (connectorName && connectorName !== SHEETS_CONNECTOR) return Promise.resolve(null);
+  const cache = cacheOf(ctx);
+  const hit = cache.get(martId);
+  if (hit) return hit;
+  const forget = () => { if (cache.get(martId) === p) cache.delete(martId); };
+  const p: Promise<SheetSource | null> = read(ctx, martId).then((r) => { if (!r.complete) forget(); return r.source; }, (e) => { forget(); throw e; });
+  cache.set(martId, p);
+  return p;
+}
+
+/** A row number as the grid's row holds it: a positive whole number, or null (no value, or several rows rolled into one cell). */
+export function sheetRowOf(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/** How exact a link is: the cell, its whole row (the field's column is not known), or the spreadsheet (the tab is not known). */
+export type SheetLink = { url: string; at: 'cell' | 'row' | 'sheet' };
+
+/** The link that opens the sheet on the cell a field's value was imported from. `field` is the field's name in its own data mart. */
+export function sheetCellLink(source: SheetSource, field: string, row: number): SheetLink {
+  const base = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(source.spreadsheetId)}/edit`;
+  if (source.sheetId === null) return { url: base, at: 'sheet' };
+  const column = source.columns?.get(field);
+  return column ? { url: `${base}#gid=${source.sheetId}&range=${columnLetter(column - 1)}${row}`, at: 'cell' } : { url: `${base}#gid=${source.sheetId}&range=${row}:${row}`, at: 'row' };
+}

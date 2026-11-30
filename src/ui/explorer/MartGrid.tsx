@@ -8,6 +8,7 @@ import { columnLetter } from './columnLetters';
 import { emptyText, isNumericType, rowsLabel } from '../format';
 import { withJoined, type JoinedSource } from '../../api/blendable';
 import { applyDraft, draftOf, isCalculatedMetric, isGrouped, keepVisible, NO_AGGREGATION, outputsOf, outputType, sanitizeAggregation, ungroupableColumn, type Aggregation, type Grouping, type AggregationDraft, type Output } from '../../model/aggregation';
+import { isSheetTechnicalField, SHEET_ROW_FIELD, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from '../../api/sheet-source';
 import { columnTitle } from '../../model/fieldLabel';
 import { keepEmpty } from '../../model/empty-paths';
 import { dropUniqueSorts, keepUnique, uniqueField, uniqueKey, uniquePathsOf, withUniqueColumns } from '../../model/unique-count';
@@ -55,7 +56,7 @@ import { forgetSeenRows, rememberRow } from '../../records/seen-rows';
 import { buildRowQuery, forgetGridRows, useMartRows } from './useMartRows';
 export { MartGrid } from './SeededGrid';
 import { useGridSelection } from './useGridSelection';
-import { Gutter, GridRow, HeaderCell, maxWidthOf, sortOf, type ColumnView, type RowActs } from './GridParts';
+import { Gutter, GridRow, HeaderCell, maxWidthOf, outputLabel, sortOf, type ColumnView, type RowActs } from './GridParts';
 
 // The config button that takes focus when a grid mounts: asked for when the main mart is removed and the next mart is promoted,
 // because the grid then remounts (DataBand keys it by mart) and the focused button is gone.
@@ -814,11 +815,49 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     dispatch({ type: 'openRecord', martId, sourceOf: sourceOfModel(model), pk });
   };
   // The rows are memoised, so what they call must keep its identity: they reach the latest handlers through this one object.
-  const latest = useLatest({ startDrag, dragOver, pickCell, pickHeader, openRow });
+  // Cmd or Ctrl click: the sheet opens on the cell the value was imported from, when the cell's data mart is a Google Sheets one. Anything else is said in the toast.
+  const openSheetCell = async (ri: number, ci: number) => {
+    const row = rows?.[ri];
+    const o = outputs[ci];
+    if (!row || !o) return;
+    const f = fieldOf(o);
+    const title = outputLabel(f, o);
+    const say = (text: string) => setNote({ text });
+    const id = f.joined?.martId ?? martId;
+    // A function's result, a date bucket, a Unique Count and a calculated field are computed: no sheet cell holds them.
+    const stored = o.unique === undefined && !o.fn && !o.bucket && !f.isCalculated;
+    let source: SheetSource | null;
+    try { source = stored ? await sheetSourceOf(ctx, id, model.marts.get(id)?.connectorName) : null; } catch (e) { say(`The Google Sheets source of "${title}" could not be read: ${errorMessage(e)}`); return; }
+    if (!source) { say(`"${title}" is not backed by a Google Sheets document.`); return; }
+    if (grouped) { say('A grouped row is not one row of the sheet. Remove the aggregations to open a cell in Google Sheets.'); return; }
+    // The sheet row is the data mart's key: the main mart's is read with every row, a joined mart's only as a shown column.
+    const path = f.joined?.aliasPath;
+    const rowField = f.joined ? schema.find((x) => !!x.joined && x.joined.aliasPath === path && (x.joined.originalName ?? x.name) === SHEET_ROW_FIELD) : undefined;
+    // A roll-up that adds or counts the joined rows gives a number that is no row.
+    const rolled = /^(SUM|AVG|COUNT)/i.test(rowField?.joined?.aggregateFunction ?? '');
+    const n = f.joined ? (rowField && !rolled ? sheetRowOf(row[rowField.name]) : null) : sheetRowOf(row[SHEET_ROW_FIELD]);
+    if (n === null) {
+      say(f.joined ? `Show ${rowField ? `"${columnTitle(rowField)}"` : `the "${SHEET_ROW_FIELD}" field of ${f.joined.label}`} with one row per cell to open "${title}" in Google Sheets.` : `This row has no sheet row number: "${SHEET_ROW_FIELD}" is not the data mart's key.`);
+      return;
+    }
+    const name = f.joined ? (f.joined.originalName ?? f.name) : f.name;
+    const link = sheetCellLink(source, name, n);
+    if (link.at === 'sheet') say('The sheet\'s tab could not be read (the lookup needs the Editor role): the spreadsheet opens without the cell.');
+    else if (link.at === 'row' && !isSheetTechnicalField(name)) say(`The sheet column of "${title}" was not found: its row opens instead.`);
+    await ctx.ui.openExternal(link.url).catch(() => undefined);
+  };
+  const latest = useLatest({ startDrag, dragOver, pickCell, pickHeader, openRow, openSheetCell, dragMoved });
   const rowActs = useMemo<RowActs>(() => ({
     startDrag: (r, c, e) => latest.current.startDrag(r, c, e),
     dragOver: (r, c, e) => latest.current.dragOver(r, c, e),
-    pickCell: (r, c, e) => latest.current.pickCell(r, c, e),
+    pickCell: (r, c, e) => {
+      const dragged = latest.current.dragMoved.current;
+      latest.current.pickCell(r, c, e);
+      // The cell is selected as by any click; the row's record stays closed. A click that ended a drag or stretched a block opens nothing.
+      if (dragged || e.shiftKey || !(e.metaKey || e.ctrlKey)) return;
+      e.stopPropagation();
+      void latest.current.openSheetCell(r, c);
+    },
     pickRow: (r, e) => { latest.current.pickHeader('row', r, e.shiftKey); if (e.shiftKey) e.stopPropagation(); },
     open: (row) => latest.current.openRow(row),
   }), [latest]);

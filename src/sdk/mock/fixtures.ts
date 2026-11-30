@@ -14,6 +14,8 @@ type MockMart = {
   fields: SchemaFieldDto[];
   rows: Row[];
   dq: DqSummaryDto | null;
+  /** Set on a mart the Google Sheets connector imports: the tab it reads. `headers` are the imported fields in sheet order, from the first column of `range`. */
+  sheet?: { spreadsheetId: string; sheetName: string; gid: number; range?: string; headers: string[] };
 };
 
 export type Fixtures = {
