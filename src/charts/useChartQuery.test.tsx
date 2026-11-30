@@ -1,10 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { vi } from 'vitest';
+import { describe, vi } from 'vitest';
 import { stubCtx, traversalOf } from '../api/test-ctx';
 import type { Row, TraverseOptions, Traversal } from '../sdk/types';
 import { AppServices, StoreProvider } from '../state/store';
-import { CHART_CACHE_LIMIT, useChartQuery } from './useChartQuery';
+import { joinGrainOf } from './answers';
+import { HavingConflictError, type Having } from './having';
+import { CHART_CACHE_LIMIT, HavingContext, useChartQuery } from './useChartQuery';
 
 const opts = (limit = 10): TraverseOptions => ({ column: ['a'], limit });
 
@@ -308,5 +310,48 @@ describe('a read under way for a superset', () => {
     expect(cancel).not.toHaveBeenCalled();
     await act(async () => { release(); await Promise.resolve(); });
     await waitFor(() => expect(owner.result.current.rows).not.toBeNull());
+  });
+});
+
+describe('under a HavingContext', () => {
+  const grain = { column: ['status', 'country'] };
+  const filter = { column: 'revenue', operator: 'gt' as const, value: 100, function: 'SUM' as const };
+  const having: Having = { filters: [filter], grain };
+  const under = (traverseData: ReturnType<typeof vi.fn>, h: Having | null) => {
+    const base = setup(traverseData);
+    return ({ children }: { children: ReactNode }) => <HavingContext.Provider value={h}>{base({ children })}</HavingContext.Provider>;
+  };
+
+  test('the read carries the metric filters and the grain', async () => {
+    const traverseData = vi.fn(async () => traversalOf([{ a: 1 }]));
+    const { result } = renderHook(() => useChartQuery('m', { column: ['status'] }, 0), { wrapper: under(traverseData, having) });
+    await waitFor(() => expect(result.current.rows).not.toBeNull());
+    expect(traverseData).toHaveBeenCalledWith('m', { column: ['status', 'revenue'], aggregation: [{ column: 'revenue', function: 'SUM' }], filter: [filter], havingGroupBy: grain });
+  });
+
+  test('a conflict sends nothing and returns the error', async () => {
+    const traverseData = vi.fn(async () => traversalOf([]));
+    const { result } = renderHook(() => useChartQuery('m', { column: ['revenue'] }, 0), { wrapper: under(traverseData, having) });
+    expect(result.current).toMatchObject({ rows: null, loading: false, held: false });
+    expect(result.current.error).toBeInstanceOf(HavingConflictError);
+    expect(traverseData).not.toHaveBeenCalled();
+  });
+
+  test('no context sends the options unchanged', async () => {
+    const traverseData = vi.fn(async () => traversalOf([{ a: 1 }]));
+    const { result } = renderHook(() => useChartQuery('m', opts(), 0), { wrapper: setup(traverseData) });
+    await waitFor(() => expect(result.current.rows).not.toBeNull());
+    expect(traverseData).toHaveBeenCalledWith('m', opts());
+  });
+
+  test('a cached read without havingGroupBy does not answer one with it', async () => {
+    const traverseData = vi.fn(async () => traversalOf([{ a: 1 }]));
+    const ctxWrap = setup(traverseData);
+    const joins = joinGrainOf([]);
+    const plain = renderHook(() => useChartQuery('m', { column: ['status'] }, 0, joins), { wrapper: ctxWrap });
+    await waitFor(() => expect(plain.result.current.rows).not.toBeNull());
+    const filtered = renderHook(() => useChartQuery('m', { column: ['status'] }, 0, joins), { wrapper: ({ children }: { children: ReactNode }) => <HavingContext.Provider value={having}>{ctxWrap({ children })}</HavingContext.Provider> });
+    await waitFor(() => expect(filtered.result.current.rows).not.toBeNull());
+    expect(traverseData).toHaveBeenCalledTimes(2);
   });
 });
