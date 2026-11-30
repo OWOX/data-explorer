@@ -1,4 +1,6 @@
 import type { Field } from '../model/types';
+import type { TraverseOptions } from '../sdk/types';
+import { isConflict, withHaving } from './having';
 import { sankeyColumnQuery, sankeyFlowQuery, sankeyLowQuery, SANKEY_COLUMN_LIMIT, SANKEY_FLOW_LIMIT, SANKEY_LOW_LIMIT, type Measure } from './queries';
 
 const fld = (name: string): Field => ({ name, alias: null, type: 'STRING', category: 'string', description: null, isPrimaryKey: false });
@@ -46,6 +48,16 @@ test('the low read is the flow read sorted the other way, a few rows', () => {
   expect(sankeyLowQuery([src, dst], recs, []).sort).toEqual([{ column: 'Unique Count', direction: 'asc' }]);
   // A count has no NULL sum: no HAVING.
   expect(sankeyLowQuery([src, dst], recs, []).filter).toBeUndefined();
+});
+
+test('under the grid\'s metric filters the low read has no rule with a function, and withHaving gives it havingGroupBy', () => {
+  const low = sankeyLowQuery([src, dst], sum, base, null, true);
+  expect(low.filter ?? []).toEqual(base);
+  const sent = withHaving(low, { filters: [{ column: 'price', operator: 'gt', value: 5, function: 'SUM' }], grain: { column: ['source'] } });
+  expect(isConflict(sent)).toBe(false);
+  const o = sent as TraverseOptions;
+  expect(o.filter!.filter((f) => f.function)).toEqual([{ column: 'price', operator: 'gt', value: 5, function: 'SUM' }]);
+  expect(o.havingGroupBy).toEqual({ column: ['source'] });
 });
 
 test('fan-out reads one pair at a time: two columns plus the measure, capped like the flow read, with its own few-row read', () => {

@@ -6,10 +6,9 @@ import type { Format } from '../format/formats';
 import type { Field, Schema } from '../model/types';
 import type { TraverseFilter } from '../sdk/types';
 import { useServices, useStore } from '../state/store';
-import { ErrorBox } from '../ui/ErrorBox';
-import { Skeleton } from '../ui/Skeleton';
 import { chartSetsOf, sparkLead } from './chartSets';
-import type { HavingKeys } from './havingKeys';
+import { HavingContext } from './useChartQuery';
+import type { Having } from './having';
 import type { MenuItem } from './ChartMenu';
 import { addChartItem, chartListItem, dropPicksOf, hideCard, setCardDate, setCardMetric, tailItems } from './listMenu';
 import { joinGrainOf, stable } from './answers';
@@ -38,8 +37,16 @@ const NO_PATH_MARTS: PathMart[] = [];
  * Each panel is as wide as its content needs and the panels wrap onto more rows when the band is narrow.
  * Settings load once per mart; a fallback a kind's `resolve` picks is never written back, only the member's own changes are.
  */
-export function ChartsBody({ martId, schema, shown, agg, filter, havingNote = false, gate = null, blockedNote = null, groups, reportGroups = groups, pathMarts = NO_PATH_MARTS, renderConfig, version, paused, hasFilters, sources, formatOf, scrollerWidth, onFilter, pruneRef }: {
-  martId: string; schema: Schema; shown: string[]; agg: Aggregation; filter: TraverseFilter[]; /** The grid has a filter on an aggregate that the charts cannot follow for this grouping. */ havingNote?: boolean; /** Stands in for the charts while the passing group keys load, fail to load, or are none. */ gate?: HavingKeys['gate']; groups: { id: string; path: string; span: number; title: string; icon?: string | null }[]; /** The groups plus the main data mart, first, when it has no column: the charts always have its fields. Absent: `groups`. */ reportGroups?: PathMart[]; /** The middle marts of the joined paths, and the marts kept with no column, that show none: the menus list their fields after the groups', where a first column of theirs would land. */ pathMarts?: PathMart[]; version: number; paused: boolean; hasFilters: boolean; sources: JoinedSource[];
+type BodyProps = Parameters<typeof ChartsInner>[0];
+
+/** Puts the grid's metric filters under every read of the body, the scorecards' and the date range's included. */
+export function ChartsBody(props: BodyProps) {
+  const h = props.having;
+  return <HavingContext value={h && !('kind' in h) ? h : null}><ChartsInner {...props} /></HavingContext>;
+}
+
+function ChartsInner({ martId, schema, shown, agg, filter, having = null, blockedNote = null, groups, reportGroups = groups, pathMarts = NO_PATH_MARTS, renderConfig, version, paused, hasFilters, sources, formatOf, scrollerWidth, onFilter, pruneRef }: {
+  martId: string; schema: Schema; shown: string[]; agg: Aggregation; filter: TraverseFilter[]; /** The grid's metric filters and grouping, which every chart read carries; `unsupported`: they cannot be carried for this grouping. */ having?: Having | { kind: 'unsupported' } | null; groups: { id: string; path: string; span: number; title: string; icon?: string | null }[]; /** The groups plus the main data mart, first, when it has no column: the charts always have its fields. Absent: `groups`. */ reportGroups?: PathMart[]; /** The middle marts of the joined paths, and the marts kept with no column, that show none: the menus list their fields after the groups', where a first column of theirs would land. */ pathMarts?: PathMart[]; version: number; paused: boolean; hasFilters: boolean; sources: JoinedSource[];
   formatOf: (column: string, type: string) => Format; scrollerWidth: number;
   /** Applies the clicked mark's filters to the grid, as a filter edit (one Undo step). */
   onFilter: (add: ColumnFilter[]) => void;
@@ -143,7 +150,7 @@ export function ChartsBody({ martId, schema, shown, agg, filter, havingNote = fa
   const lead = sparkLead(drawn.map((d) => d.r), cf);
   const spark: Spark = useMemo(() => ({ ...scorecardsOf(settings ?? {}), date: lead?.date ?? cf.dates[0] ?? null }), [settings, lead?.date, cf]);
   // Nothing is read until the member's saved choices are known: a read with the defaults would be billed and then thrown away.
-  const idle = paused || !settings || !!gate || !!blockedNote;
+  const idle = paused || !settings || !!blockedNote;
   // The scorecard read goes first (effects run in call order): it carries the first and last value of the Auto dates, so they need no read of their own.
   const ranges = useMemo(() => carriedDates(cf, spark, (lead?.bucket ?? 'AUTO') === 'AUTO'), [cf, spark, lead?.bucket]);
   const scores = useScorecards(martId, cf, filter, version, idle, joins, ranges);
@@ -177,14 +184,6 @@ export function ChartsBody({ martId, schema, shown, agg, filter, havingNote = fa
   if (chart.marts.every((m) => m.metrics.length === 0 && !m.hasPk)) {
     return place(<tbody><tr><Gutter /><td colSpan={columns + 1} data-chart-empty className="text-sm text-muted-foreground">The data marts have no number field to chart.</td></tr></tbody>);
   }
-  if (gate) {
-    return place(
-      <tbody><tr><Gutter /><td colSpan={columns + 1} data-chart-empty className="text-sm text-muted-foreground">
-        {gate.kind === 'loading' ? <Skeleton rows={2} /> : gate.kind === 'error' ? <ErrorBox error={gate.error} onRetry={gate.retry} /> : 'No rows match the filters.'}
-      </td></tr></tbody>,
-    );
-  }
-
   return place(
     <CarriedRanges value={carried}>
     <tbody>
@@ -218,7 +217,7 @@ export function ChartsBody({ martId, schema, shown, agg, filter, havingNote = fa
             ) : null)}
             {resizing && <p role="status" className="sr-only">Resizing charts: drag an edge, or focus a handle and use the arrow keys. Escape ends it.</p>}
           </div>
-          {havingNote && <p data-chart-note className="mt-1 text-xs text-muted-foreground" style={{ position: 'sticky', left: GUTTER_PX }}>Charts can't apply filters on aggregates for this grouping.</p>}
+          {having && 'kind' in having && <p data-chart-note className="mt-1 text-xs text-muted-foreground" style={{ position: 'sticky', left: GUTTER_PX }}>Charts can't apply filters on aggregates for this grouping.</p>}
         </td>
       </tr>
     </tbody>
