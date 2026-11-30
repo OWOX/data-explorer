@@ -28,13 +28,14 @@ jobs:
           passed=false
           running=false
           for attempt in $(seq 1 60); do
-            # A failed lookup is tried again; if it never answers, the tests run here.
+            # A failed lookup is tried again. If none ever answers, the tests run here.
             if ! runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --event push --branch main --commit "$GITHUB_SHA" --json status,conclusion); then
               sleep 20
               continue
             fi
             if jq -e 'any(.[]; .conclusion == "success")' <<<"$runs" >/dev/null; then
               passed=true
+              running=false
               break
             fi
             if jq -e 'any(.[]; .status != "completed")' <<<"$runs" >/dev/null; then
