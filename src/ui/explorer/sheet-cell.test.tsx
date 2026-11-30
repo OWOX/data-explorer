@@ -15,7 +15,8 @@ async function setup(sheet: boolean) {
     orders.connectorSourceName = 'GoogleSheets';
     orders.sheet = { spreadsheetId: 'abc', sheetName: 'Orders', gid: 77, range: 'B1:Z', headers: orders.fields.map((f) => f.name) };
     orders.fields = [...orders.fields.map((f) => ({ ...f, isPrimaryKey: false })), { name: '_owox_row_number', type: 'INT64', isPrimaryKey: true }];
-    orders.rows.forEach((r, i) => { r._owox_row_number = i + 2; });
+    // Each status names its own sheet row, so a cell says which row it must open.
+    orders.rows.forEach((r, i) => { r._owox_row_number = i + 2; r.status = `${LINK}?row=${i + 2}`; });
   }
   const open = vi.fn(async () => {});
   const mock = createMockCtx(fixtures, { latencyMs: 0 });
@@ -31,19 +32,19 @@ function cells(column: string): HTMLElement[] {
   const at = heads.findIndex((th) => th.getAttribute('data-column') === column);
   return at < 0 ? [] : [...data().querySelectorAll<HTMLElement>('tbody tr')].flatMap((tr) => { const td = tr.querySelectorAll('td')[at]; return td ? [td as HTMLElement] : []; });
 }
+/** The first shown column that holds no URL. */
+const plainColumn = () => [...data().querySelectorAll('thead tr:last-child th[data-column]')].map((th) => th.getAttribute('data-column')!).find((c) => c !== 'status')!;
 const cmdClick = (el: Element) => { fireEvent.mouseDown(el, { metaKey: true }); fireEvent.mouseUp(el, { metaKey: true }); fireEvent.click(el, { metaKey: true }); };
 
 test('Cmd+click on a cell of a Google Sheets data mart opens the sheet on that cell', async () => {
   const { open, orders } = await setup(true);
   const cell = cells('status')[2]!;
-  // The row the grid shows third, whatever its sort.
-  const shown = orders.rows.find((r) => String(r.id) === cells('id')[2]?.textContent) ?? null;
+  const sheetRow = /row=(\d+)$/.exec(cell.textContent ?? '')![1]!;
   cmdClick(cell);
   await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
   const letter = String.fromCharCode(66 + orders.sheet!.headers.indexOf('status'));
   const url = (open.mock.calls[0] as unknown as [string])[0];
-  expect(url).toMatch(new RegExp(`^https://docs\\.google\\.com/spreadsheets/d/abc/edit#gid=77&range=${letter}\\d+$`));
-  if (shown) expect(url.endsWith(`${letter}${String(shown._owox_row_number)}`)).toBe(true);
+  expect(url).toBe(`https://docs.google.com/spreadsheets/d/abc/edit#gid=77&range=${letter}${sheetRow}`);
   expect(cells('status')[2]).toHaveAttribute('data-selected');
 });
 
@@ -51,19 +52,37 @@ test('Cmd+click on a URL cell opens the sheet and not the URL', async () => {
   const { open } = await setup(true);
   cmdClick(within(cells('status')[0]!).getByRole('link'));
   await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-  expect(open).not.toHaveBeenCalledWith(LINK);
+  expect((open.mock.calls[0] as unknown as [string])[0]).toContain('docs.google.com/spreadsheets/d/abc');
 });
 
 test('Cmd+click on a cell that no Google Sheets document backs says so and opens nothing', async () => {
   const { open } = await setup(false);
-  cmdClick(cells('status')[0]!);
+  cmdClick(cells(plainColumn())[0]!);
   expect(await within(document.body).findByText(/is not backed by a Google Sheets document\./)).toBeInTheDocument();
   expect(open).not.toHaveBeenCalled();
+});
+
+test('Cmd+click on a URL cell that no Google Sheets document backs still opens the URL', async () => {
+  const { open } = await setup(false);
+  cmdClick(within(cells('status')[0]!).getByRole('link'));
+  await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(LINK));
+  expect(within(document.body).queryByText(/is not backed by a Google Sheets document\./)).toBeNull();
+});
+
+test('the second click of a Cmd double click opens nothing more', async () => {
+  const { open } = await setup(true);
+  const cell = cells(plainColumn())[0]!;
+  cmdClick(cell);
+  fireEvent.click(cell, { metaKey: true, detail: 2 });
+  await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 100));
+  expect(open).toHaveBeenCalledTimes(1);
 });
 
 test('a plain click on a URL cell still opens the URL', async () => {
   const { open } = await setup(true);
   const link = within(cells('status')[0]!).getByRole('link');
   fireEvent.mouseDown(link); fireEvent.mouseUp(link); fireEvent.click(link);
-  expect(open).toHaveBeenCalledExactlyOnceWith(LINK);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect((open.mock.calls[0] as unknown as [string])[0]).toContain(LINK);
 });

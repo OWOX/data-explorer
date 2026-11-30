@@ -1,5 +1,5 @@
 import { stubCtx } from './test-ctx';
-import { rangeStartColumn, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from './sheet-source';
+import { rangeStartColumn, SHEET_SOURCE_TTL_MS, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from './sheet-source';
 
 const detail = (configuration: Record<string, unknown>, name = 'GoogleSheets') => ({ id: 'm', definition: { connector: { source: { name, configuration: [configuration] } } } });
 const TABS = [{ value: 'First', url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=0' }, { value: 'Orders', url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=77' }];
@@ -58,4 +58,18 @@ test('a tab link to another spreadsheet is not used, and a missing spreadsheet f
   const other = ctxWith({ SpreadsheetId: 'abc', SheetName: 'Orders' }, (path) => (path.includes('/options/') ? [{ value: 'Orders', url: 'https://docs.google.com/spreadsheets/d/zzz/edit#gid=5' }] : FIELDS));
   expect(((await sheetSourceOf(other, 'm')) as SheetSource).sheetId).toBeNull();
   await expect(sheetSourceOf(ctxWith({ SheetName: 'Orders' }), 'm')).rejects.toThrow('names no spreadsheet');
+});
+
+test('a read is kept for five minutes, then asked again', async () => {
+  vi.useFakeTimers();
+  try {
+    const ctx = ctxWith({ SpreadsheetId: 'docs.google.com/a/owox.com/spreadsheets/d/abc/edit', SheetName: 'Orders' });
+    expect((await sheetSourceOf(ctx, 'm'))!.spreadsheetId).toBe('abc');
+    vi.advanceTimersByTime(SHEET_SOURCE_TTL_MS - 1);
+    await sheetSourceOf(ctx, 'm');
+    expect(ctx.owox.getJson).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(2);
+    await sheetSourceOf(ctx, 'm');
+    expect(ctx.owox.getJson).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
 });

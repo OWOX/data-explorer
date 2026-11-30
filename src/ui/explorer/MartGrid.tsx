@@ -5,7 +5,7 @@ import { AUTO, keepsUnit } from '../../format/formats';
 import { useColumnFormats } from '../../format/useColumnFormats';
 import { PAGE_SIZE } from '../../config';
 import { columnLetter } from './columnLetters';
-import { emptyText, isNumericType, rowsLabel } from '../format';
+import { emptyText, isNumericType, rowsLabel, rawText } from '../format';
 import { withJoined, type JoinedSource } from '../../api/blendable';
 import { applyDraft, draftOf, isCalculatedMetric, isGrouped, keepVisible, NO_AGGREGATION, outputsOf, outputType, sanitizeAggregation, ungroupableColumn, type Aggregation, type Grouping, type AggregationDraft, type Output } from '../../model/aggregation';
 import { isSheetTechnicalField, SHEET_ROW_FIELD, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from '../../api/sheet-source';
@@ -36,6 +36,7 @@ import type { Row } from '../../sdk/types';
 import type { SavedView } from '../../api/grid-columns';
 import { sourceOfModel, useServices, useStore, type GridState } from '../../state/store';
 import { ErrorBox, errorMessage } from '../ErrorBox';
+import { linkOf } from '../link';
 import { Toast } from '../Toast';
 import { removedAggregation, unappliedFilter } from './unapplied';
 import { Skeleton } from '../Skeleton';
@@ -826,18 +827,29 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     const id = f.joined?.martId ?? martId;
     // A function's result, a date bucket, a Unique Count and a calculated field are computed: no sheet cell holds them.
     const stored = o.unique === undefined && !o.fn && !o.bucket && !f.isCalculated;
+    // A join that counts the joined rows shows a number no cell holds.
+    const counted = /^COUNT/i.test(f.joined?.aggregateFunction ?? '');
     let source: SheetSource | null;
-    try { source = stored ? await sheetSourceOf(ctx, id, model.marts.get(id)?.connectorName) : null; } catch (e) { say(`The Google Sheets source of "${title}" could not be read: ${errorMessage(e)}`); return; }
-    if (!source) { say(`"${title}" is not backed by a Google Sheets document.`); return; }
+    try { source = stored && !counted ? await sheetSourceOf(ctx, id, model.marts.get(id)?.connectorName) : null; } catch (e) { say(`The Google Sheets source of "${title}" could not be read: ${errorMessage(e)}`); return; }
+    if (!source) {
+      // A URL keeps what Cmd+click did before: it opens, with nothing to say.
+      const href = stored ? linkOf(rawText(row[o.key])) : null;
+      if (href) await ctx.ui.openExternal(href).catch(() => undefined);
+      else say(`"${title}" is not backed by a Google Sheets document.`);
+      return;
+    }
     if (grouped) { say('A grouped row is not one row of the sheet. Remove the aggregations to open a cell in Google Sheets.'); return; }
     // The sheet row is the data mart's key: the main mart's is read with every row, a joined mart's only as a shown column.
     const path = f.joined?.aliasPath;
     const rowField = f.joined ? schema.find((x) => !!x.joined && x.joined.aliasPath === path && (x.joined.originalName ?? x.name) === SHEET_ROW_FIELD) : undefined;
-    // A roll-up that adds or counts the joined rows gives a number that is no row.
-    const rolled = /^(SUM|AVG|COUNT)/i.test(rowField?.joined?.aggregateFunction ?? '');
-    const n = f.joined ? (rowField && !rolled ? sheetRowOf(row[rowField.name]) : null) : sheetRowOf(row[SHEET_ROW_FIELD]);
+    // A joined cell may hold several joined rows rolled into one. Only a join that lists the row numbers shows that there is exactly one:
+    // a sum, a minimum or a sample of several rows is a whole number too, and would open a cell that does not hold the value.
+    const listed = rowField?.joined?.aggregateFunction === 'STRING_AGG';
+    const n = f.joined ? (rowField && listed ? sheetRowOf(row[rowField.name]) : null) : sheetRowOf(row[SHEET_ROW_FIELD]);
     if (n === null) {
-      say(f.joined ? `Show ${rowField ? `"${columnTitle(rowField)}"` : `the "${SHEET_ROW_FIELD}" field of ${f.joined.label}`} with one row per cell to open "${title}" in Google Sheets.` : `This row has no sheet row number: "${SHEET_ROW_FIELD}" is not the data mart's key.`);
+      say(f.joined
+        ? `"${title}" opens in Google Sheets only when the join lists ${rowField ? `"${columnTitle(rowField)}"` : `the "${SHEET_ROW_FIELD}" field of ${f.joined.label}`} (String agg), that column is shown, and the cell holds one row.`
+        : `This row has no sheet row number: "${SHEET_ROW_FIELD}" is not the data mart's key.`);
       return;
     }
     const name = f.joined ? (f.joined.originalName ?? f.name) : f.name;
@@ -856,6 +868,8 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
       // The cell is selected as by any click; the row's record stays closed. A click that ended a drag or stretched a block opens nothing.
       if (dragged || e.shiftKey || !(e.metaKey || e.ctrlKey)) return;
       e.stopPropagation();
+      // The second click of a double click opens nothing more.
+      if (e.detail > 1) return;
       void latest.current.openSheetCell(r, c);
     },
     pickRow: (r, e) => { latest.current.pickHeader('row', r, e.shiftKey); if (e.shiftKey) e.stopPropagation(); },

@@ -26,11 +26,11 @@ type NodeDto = { name?: unknown; fields?: { name?: unknown }[] };
 
 const SPREADSHEET_ID = /^[A-Za-z0-9_-]+$/;
 
-/** The id in what the configuration holds: the id itself, or the spreadsheet's URL. */
+/** The id in what the configuration holds: the id itself, or anything with `/spreadsheets/d/<id>` in it (the connector's own rule, so a URL with no scheme or a domain path counts). */
 function spreadsheetIdOf(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const text = raw.trim();
-  return SPREADSHEET_ID.test(text) ? text : (parseSheetUrl(text)?.spreadsheetId ?? null);
+  return SPREADSHEET_ID.test(text) ? text : (/\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(text)?.[1] ?? null);
 }
 
 const lettersToNumber = (letters: string) => [...letters.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
@@ -79,10 +79,12 @@ async function read(ctx: Ctx, martId: string): Promise<{ source: SheetSource | n
   return { source: { spreadsheetId, sheetId, columns }, complete: sheetId !== null && columns !== null };
 }
 
-const cacheOf = perCtx(() => new Map<string, Promise<SheetSource | null>>());
+/** How long a read is kept: the sheet's columns and the data mart's tab can change while the explorer is open (the OWOX app keeps its tab list as long). */
+export const SHEET_SOURCE_TTL_MS = 5 * 60_000;
+const cacheOf = perCtx(() => new Map<string, { at: number; value: Promise<SheetSource | null> }>());
 
 /**
- * The Google Sheets tab a data mart is imported from, or null when it is not such a data mart. Read on the first ask and kept for the session;
+ * The Google Sheets tab a data mart is imported from, or null when it is not such a data mart. Read on the first ask and kept for five minutes;
  * a failed read, and one that could not find the tab or the columns, is asked again next time.
  * `connectorName` is what the data mart list says: any other connector answers at once, with no request.
  */
@@ -90,11 +92,11 @@ export function sheetSourceOf(ctx: Ctx, martId: string, connectorName?: string):
   if (connectorName && connectorName !== SHEETS_CONNECTOR) return Promise.resolve(null);
   const cache = cacheOf(ctx);
   const hit = cache.get(martId);
-  if (hit) return hit;
-  const forget = () => { if (cache.get(martId) === p) cache.delete(martId); };
-  const p: Promise<SheetSource | null> = read(ctx, martId).then((r) => { if (!r.complete) forget(); return r.source; }, (e) => { forget(); throw e; });
-  cache.set(martId, p);
-  return p;
+  if (hit && Date.now() - hit.at < SHEET_SOURCE_TTL_MS) return hit.value;
+  const forget = () => { if (cache.get(martId)?.value === value) cache.delete(martId); };
+  const value: Promise<SheetSource | null> = read(ctx, martId).then((r) => { if (!r.complete) forget(); return r.source; }, (e) => { forget(); throw e; });
+  cache.set(martId, { at: Date.now(), value });
+  return value;
 }
 
 /** A row number as the grid's row holds it: a positive whole number, or null (no value, or several rows rolled into one cell). */
