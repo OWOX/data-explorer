@@ -4,7 +4,7 @@ import { SHEET_ROW_FIELD } from '../../api/sheet-source';
 import { stable } from '../../charts/answers';
 import { toTraverseFilters, type ColumnFilter } from '../../filters/build';
 import type { SortKey } from '../../model/sort';
-import { isGrouped, type Grouping } from '../../model/aggregation';
+import { isCalculatedMetric, isGrouped, type Grouping } from '../../model/aggregation';
 import type { Schema } from '../../model/types';
 import { uniqueKey } from '../../model/unique-count';
 import { primaryKeys } from '../../records/relationships';
@@ -34,8 +34,9 @@ export function buildRowQuery(schema: Schema, visible: string[], filters: Column
   // The key is always read, a part hidden for reporting too (after the shown columns): a row opens by it.
   const keys = primaryKeys(schema);
   // A Google Sheets data mart's sheet row is read too, shown or hidden, key or not: a Cmd+click opens the sheet on it. One more column of the same read, never a read of its own.
-  // Not in a read that shows or filters by a calculated field: OWOX may group that read by its other columns, and a number of its own on every row would split the groups.
-  const calculated = (name: string) => schema.some((f) => f.name === name && f.isCalculated);
+  // Not in a read that shows or filters by a calculated metric: OWOX groups that read by its other columns, and a number of its own on every row would split the groups.
+  // A row-level calculated field is a plain column to OWOX, so it changes nothing.
+  const calculated = (name: string) => schema.some((f) => f.name === name && isCalculatedMetric(f));
   const groupable = visible.some(calculated) || filters.some((x) => calculated(x.field));
   const sheetRow = !groupable && [...schema.filter((f) => !f.joined && !f.isCalculated), ...(schema.hiddenFields ?? [])].some((f) => f.name === SHEET_ROW_FIELD) ? [SHEET_ROW_FIELD] : [];
   const need = new Set([...visible, ...keys, ...sheetRow]);
