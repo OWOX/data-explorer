@@ -55,6 +55,11 @@ test('buildRowQuery reads a Google Sheets row number that is hidden or not shown
   expect(buildRowQuery(offered, ['a'], [], 10).column).toEqual(['_owox_row_number', 'a']);
   const key: Schema = Object.assign([f('a')], { primaryKey: ['_owox_row_number'], hiddenFields: [f('_owox_row_number', true, 'INT64')] });
   expect(buildRowQuery(key, ['a'], [], 10).column).toEqual(['a', '_owox_row_number']);
+  // Nor does a read that shows or filters by a calculated field, which OWOX may group by its other columns.
+  const metric: Schema = Object.assign([f('a'), { ...f('m', false, 'INT64'), isCalculated: true, calculatedLevel: 'metric' as const }], { hiddenFields: [f('_owox_row_number', false, 'INT64')] });
+  expect(buildRowQuery(metric, ['a', 'm'], [], 10).column).toEqual(['a', 'm']);
+  expect(buildRowQuery(metric, ['a'], [{ field: 'm', operator: 'gt', value: '1' } as never], 10).column).toEqual(['a']);
+  expect(buildRowQuery(metric, ['a'], [], 10).column).toEqual(['a', '_owox_row_number']);
   // A grouped read takes no extra column: it would split the groups.
   expect(buildRowQuery(hidden, ['a', 'b'], [], 10, [], { aggregations: [{ column: 'b', function: 'COUNT' }], dateTrunc: [] }).column).toEqual(['a', 'b']);
 });
