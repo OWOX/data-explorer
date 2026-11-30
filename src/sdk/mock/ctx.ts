@@ -295,7 +295,8 @@ export function createMockCtx(f: Fixtures = demoFixtures(), opts: { latencyMs?: 
         if (detail) {
           const m = byId.get(decodeURIComponent(detail[1]!));
           if (!m) throw notFound('Data Mart');
-          return { id: m.id, schema: { fields: m.fields } } as T;
+          const definition = m.sheet ? { connector: { source: { name: 'GoogleSheets', configuration: [{ SpreadsheetId: m.sheet.spreadsheetId, SheetName: m.sheet.sheetName, ...(m.sheet.range ? { Range: m.sheet.range } : {}) }] } } } : undefined;
+          return { id: m.id, schema: { fields: m.fields }, ...(definition ? { definitionType: 'CONNECTOR', definition } : {}) } as T;
         }
         throw new Error(`Mock: unhandled GET ${path}`);
       }),
@@ -336,6 +337,13 @@ export function createMockCtx(f: Fixtures = demoFixtures(), opts: { latencyMs?: 
             setTimeout(() => { r.lastRunAt = new Date().toISOString(); r.lastRunStatus = 'SUCCESS'; }, RUN_MS);
           }
           return undefined as T;
+        }
+        const sheetPreview = /^\/api\/connectors\/GoogleSheets\/(options|fields)\/preview$/.exec(path);
+        if (sheetPreview) {
+          const sheet = byId.get((body as { dataMartId?: string }).dataMartId ?? '')?.sheet;
+          if (!sheet) throw notFound('Data Mart');
+          if (sheetPreview[1] === 'options') return [{ value: 'Other tab', label: 'Other tab', url: `https://docs.google.com/spreadsheets/d/${sheet.spreadsheetId}/edit#gid=1` }, { value: sheet.sheetName, label: sheet.sheetName, url: `https://docs.google.com/spreadsheets/d/${sheet.spreadsheetId}/edit#gid=${sheet.gid}` }] as T;
+          return [{ name: 'sheet', fields: ['_owox_row_number', '_owox_imported_at', ...sheet.headers].map((name) => ({ name, type: 'STRING' })) }] as T;
         }
         if (path === '/api/data-marts') { martSerial += 1; return { id: `mock-mart-${martSerial}`, title: (body as { title: string }).title } as T; }
         if (/^\/api\/data-marts\/[^/]+\/schema-actualize-triggers$/.test(path)) return { triggerId: 'mock-trigger' } as T;

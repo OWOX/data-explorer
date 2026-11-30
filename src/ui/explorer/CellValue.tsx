@@ -23,7 +23,8 @@ function CellLink({ href, text, tabIndex, wrap }: { href: string; text: string; 
         // Relative to the link, so a scroll between press and release counts as movement.
         const box = e.currentTarget.getBoundingClientRect();
         const dragged = wrap && e.detail > 0 && !!from && Math.hypot(e.clientX - box.left - from.x, e.clientY - box.top - from.y) > 4;
-        const cancelled = e.defaultPrevented || e.shiftKey || e.detail > 1 || dragged;
+        // In the grid a Cmd or Ctrl click is the cell's own: it opens the value's Google Sheets cell, not the URL.
+        const cancelled = e.defaultPrevented || e.shiftKey || e.detail > 1 || dragged || (!wrap && (e.metaKey || e.ctrlKey));
         e.preventDefault();
         if (!cancelled) void ctx.ui.openExternal(href).catch(() => undefined);
       }}>{text}</a>
