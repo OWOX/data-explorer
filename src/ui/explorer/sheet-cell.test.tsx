@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { createMockCtx } from '../../sdk/mock/ctx';
 import { demoFixtures } from '../../sdk/mock/fixtures';
 import { AppServices, StoreProvider } from '../../state/store';
@@ -149,4 +149,16 @@ test('the sheet row is read only after the first Cmd+click, which says it is loa
   expect(traverse.mock.calls.length).toBe(reads);
   expect(sheetCalls()).toBe(2);
   expect(within(document.body).queryByText('Loading the Google Sheets data…')).toBeNull();
+});
+
+test('Cmd+click opens no record in the Row band, on a sheet data mart or any other', async () => {
+  for (const sheet of [true, false]) {
+    const { open } = await setup(sheet);
+    cmdClick(cells(plainColumn())[1]!);
+    if (sheet) await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(document.getElementById('band-row')?.textContent ?? '').not.toMatch(/Referenced by/);
+    expect(document.querySelector('#band-row [data-record], #band-row dl, #band-row table')).toBeNull();
+    cleanup();
+  }
 });
