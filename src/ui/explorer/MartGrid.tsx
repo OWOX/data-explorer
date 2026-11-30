@@ -887,7 +887,8 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     const p = sheetPending;
     if (!p) return;
     const done = (text?: string) => { setSheetPending(null); setNote((cur) => (cur === p.waiting ? (text ? { text } : null) : cur)); };
-    if (error || blocked || charts) { done(); return; }
+    // The rows went away before the numbers came: the click opens nothing, and says so unless the grid already shows why.
+    if (error || blocked || charts) { done(error ? undefined : 'The sheet rows were not read: the table was left before they arrived. Cmd+click the cell again.'); return; }
     // Still the rows read before the click, or the read is out.
     if (reading || !rows || asked !== query || rows.some((r) => !(SHEET_ROW_FIELD in r))) {
       // The view changed to one that cannot carry the number: nothing more will arrive.
@@ -897,8 +898,9 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     // The clicked row among the new rows: by its key, or with no key by every value it had.
     const by = latestSheet.current.pks.length ? latestSheet.current.pks : Object.keys(p.row);
     const found = rows.filter((r) => by.every((k) => JSON.stringify(r[k]) === JSON.stringify(p.row[k])));
-    const n = found.length === 1 ? sheetRowOf(found[0]![SHEET_ROW_FIELD]) : null;
-    if (n === null) { done('The rows now hold their sheet rows. Cmd+click the cell again.'); return; }
+    if (found.length !== 1) { done('The rows now hold their sheet rows. Cmd+click the cell again.'); return; }
+    const n = sheetRowOf(found[0]![SHEET_ROW_FIELD]);
+    if (n === null) { done('The sheet row of this row could not be read: the row holds no number for it.'); return; }
     done();
     void latestSheet.current.openSheetLink(p.source, p.name, p.title, n);
   }, [sheetPending, rows, reading, error, blocked, charts, asked, query, latestSheet, setNote]);
