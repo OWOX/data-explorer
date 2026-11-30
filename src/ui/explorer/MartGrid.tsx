@@ -8,7 +8,7 @@ import { columnLetter } from './columnLetters';
 import { emptyText, isNumericType, rowsLabel, rawText } from '../format';
 import { withJoined, type JoinedSource } from '../../api/blendable';
 import { applyDraft, draftOf, isCalculatedMetric, isGrouped, keepVisible, NO_AGGREGATION, outputsOf, outputType, sanitizeAggregation, ungroupableColumn, type Aggregation, type Grouping, type AggregationDraft, type Output } from '../../model/aggregation';
-import { isSheetTechnicalField, joinedSheetRowOf, SHEET_ROW_FIELD, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from '../../api/sheet-source';
+import { forgetSheetSources, isSheetTechnicalField, joinedSheetRowOf, SHEET_ROW_FIELD, sheetSourceKnown, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from '../../api/sheet-source';
 import { columnTitle } from '../../model/fieldLabel';
 import { keepEmpty } from '../../model/empty-paths';
 import { dropUniqueSorts, keepUnique, uniqueField, uniqueKey, uniquePathsOf, withUniqueColumns } from '../../model/unique-count';
@@ -817,6 +817,8 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
   };
   // The rows are memoised, so what they call must keep its identity: they reach the latest handlers through this one object.
   // Cmd or Ctrl click: the sheet opens on the cell the value was imported from, when the cell's data mart is a Google Sheets one. Anything else is said in the toast.
+  // How many reads of a sheet's tab and columns a Cmd+click is waiting for.
+  const [sheetReads, setSheetReads] = useState(0);
   const openSheetCell = async (ri: number, ci: number) => {
     const row = rows?.[ri];
     const o = outputs[ci];
@@ -829,17 +831,25 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     const id = f.joined?.martId ?? martId;
     // A Unique Count and a calculated field are computed from no one column of the sheet.
     const stored = o.unique === undefined && !f.isCalculated;
-    let source: SheetSource | null;
-    try { source = stored ? await sheetSourceOf(ctx, id, model.marts.get(id)?.connectorName) : null; } catch (e) { say(`The Google Sheets source of "${title}" could not be read: ${errorMessage(e)}`); return; }
+    let source: SheetSource | null = null;
+    if (stored) {
+      const connector = model.marts.get(id)?.connectorName;
+      // The first click in a data mart reads its sheet's tab and columns through OWOX, which takes a moment: the bar and the toast say so. A kept read answers at once, with neither.
+      const waiting = sheetSourceKnown(ctx, id, connector) ? null : { text: 'Loading the Google Sheets data…' };
+      if (waiting) { setNote(waiting); setSheetReads((n) => n + 1); }
+      try { source = await sheetSourceOf(ctx, id, connector); } catch (e) { say(`The Google Sheets source of "${title}" could not be read: ${errorMessage(e)}`); return; } finally {
+        if (waiting) { setSheetReads((n) => n - 1); setNote((cur) => (cur === waiting ? null : cur)); }
+      }
+    }
     if (!source) { say(`"${title}" is not backed by a Google Sheets document.`); return; }
     // An aggregated value comes from several rows of the sheet: a function's result, a date bucket, any cell of a grouped row, a join that counts its rows.
     const aggregated = !!o.fn || !!o.bucket || grouped || /^COUNT/i.test(f.joined?.aggregateFunction ?? '');
-    // The sheet row is the data mart's key: the main mart's is read with every row, a joined mart's only as a shown column.
+    // The main mart's sheet row is read with every row, shown or not; a joined mart's only as a shown column.
     const path = f.joined?.aliasPath;
     const rowField = f.joined ? schema.find((x) => !!x.joined && x.joined.aliasPath === path && (x.joined.originalName ?? x.name) === SHEET_ROW_FIELD) : undefined;
     const n = aggregated ? null : f.joined ? joinedSheetRowOf(rowField, row) : sheetRowOf(row[SHEET_ROW_FIELD]);
     // A main data mart's own row is one row of the sheet: with no number for it, nothing can be named.
-    if (n === null && !aggregated && !f.joined) { say(`This row has no sheet row number: "${SHEET_ROW_FIELD}" is not the data mart's key.`); return; }
+    if (n === null && !aggregated && !f.joined) { say(`The sheet row of this row could not be read: the data mart has no "${SHEET_ROW_FIELD}" field, or the row holds no number in it.`); return; }
     const name = f.joined ? (f.joined.originalName ?? f.name) : f.name;
     // With no row (an aggregated value, or a joined cell that may hold several joined rows) the sheet opens with the field's whole column selected.
     const link = sheetCellLink(source, name, n);
@@ -880,10 +890,10 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
       <Toast onDismiss={() => setNote(null)} stamp={note} returnTo={() => scroller.current}>{note?.text}</Toast>
       <BandTools slot={slot}>
         <button type="button" disabled={!hasFilters && !hasSorts && !hasSlices} onClick={() => edit(() => { setAllFilters({}); setAllSlices({}); setOwn(null); })} className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-sm hover:bg-accent disabled:opacity-50"><RotateCcw className="size-4" />Reset</button>
-        <button type="button" onClick={() => { if (holdable(query)) { holding.current = version + 1; onCardHold?.(); } else { holding.current = null; onRecount?.(); } onForgetFiltered?.(mainRules.length > 0 && answersMain(query)); onRefresh(); forgetGridRows(ctx, martId); forgetSeenRows(ctx, martId); forgetValues(ctx, martId); setJoinsFailed(false); setRefreshTick((n) => n + 1); setVersion((v) => v + 1); }} className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-sm hover:bg-accent"><RefreshCw className="size-4" />Refresh</button>
+        <button type="button" onClick={() => { if (holdable(query)) { holding.current = version + 1; onCardHold?.(); } else { holding.current = null; onRecount?.(); } onForgetFiltered?.(mainRules.length > 0 && answersMain(query)); onRefresh(); forgetGridRows(ctx, martId); forgetSheetSources(ctx); forgetSeenRows(ctx, martId); forgetValues(ctx, martId); setJoinsFailed(false); setRefreshTick((n) => n + 1); setVersion((v) => v + 1); }} className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-sm hover:bg-accent"><RefreshCw className="size-4" />Refresh</button>
         {!blocked && <ExportMenu martId={martId} martTitle={model.marts.get(martId)?.title ?? martId} schema={schema} visible={shown} aggregation={aggNow} uniqueCount={ucNow} filters={Object.values(filters)} slices={Object.values(slices)} sorts={gridSorts} ownSorts={own ?? NO_SORTS} rows={blocked ? null : read} hasMore={hasMore} loading={reading && !blocked} failed={charts && failed} charts={charts} onOpenChange={onExportOpen} run={run} storage={martStorage} joinsFailed={joinsFailed && !joinsRead} sources={joinsRead ? sources : undefined} edges={model.edges} titles={martTitles} joinedMarts={joinedMarts} />}
       </BandTools>
-      {loading && <div role="progressbar" aria-label="Loading rows" className="dm-busybar" />}
+      {(loading || sheetReads > 0) && <div role="progressbar" aria-label={loading ? 'Loading rows' : 'Loading the Google Sheets data'} className="dm-busybar" />}
       <div ref={scroller} data-scroll-root="" tabIndex={0} onKeyDown={charts ? undefined : onGridKey} onCopy={charts ? undefined : onCopy} onClickCapture={cancelDragClick} aria-busy={(loading && !!rows) || undefined} className={`dm-grid-root min-h-0 flex-1 overflow-auto ${loading && rows ? 'dm-stale' : ''}`}>
         <table className="dm-grid w-full border-collapse">
           <thead ref={head} className="dm-head sticky top-0 z-10">

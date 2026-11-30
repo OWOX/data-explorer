@@ -47,6 +47,18 @@ test('buildRowQuery reads and sorts by a key hidden for reporting, after the sho
   });
 });
 
+test('buildRowQuery reads a Google Sheets row number that is hidden or not shown, once, and does not sort by it', () => {
+  const hidden: Schema = Object.assign([f('a'), f('b')], { primaryKey: ['id'], hiddenFields: [f('id', true, 'INT64'), f('_owox_row_number', false, 'INT64')] });
+  expect(buildRowQuery(hidden, ['a'], [], 10)).toEqual({ column: ['a', 'id', '_owox_row_number'], sort: [{ column: 'id', direction: 'asc' }], limit: 11 });
+  // Offered but not shown: read in schema order. As the key: named once.
+  const offered: Schema = Object.assign([f('_owox_row_number', false, 'INT64'), f('a')], {});
+  expect(buildRowQuery(offered, ['a'], [], 10).column).toEqual(['_owox_row_number', 'a']);
+  const key: Schema = Object.assign([f('a')], { primaryKey: ['_owox_row_number'], hiddenFields: [f('_owox_row_number', true, 'INT64')] });
+  expect(buildRowQuery(key, ['a'], [], 10).column).toEqual(['a', '_owox_row_number']);
+  // A grouped read takes no extra column: it would split the groups.
+  expect(buildRowQuery(hidden, ['a', 'b'], [], 10, [], { aggregations: [{ column: 'b', function: 'COUNT' }], dateTrunc: [] }).column).toEqual(['a', 'b']);
+});
+
 test('no primary key means no sort', () => {
   const noPk: Schema = [f('x'), f('cur'), f('day')];
   expect(buildRowQuery(noPk, ['x', 'cur'], [], 200)).toEqual({ column: ['x', 'cur'], limit: 201 });

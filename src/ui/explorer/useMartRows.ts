@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readRows } from '../../api/rows';
+import { SHEET_ROW_FIELD } from '../../api/sheet-source';
 import { stable } from '../../charts/answers';
 import { toTraverseFilters, type ColumnFilter } from '../../filters/build';
 import type { SortKey } from '../../model/sort';
@@ -32,8 +33,10 @@ export function buildRowQuery(schema: Schema, visible: string[], filters: Column
   if (isGrouped(agg)) return buildGroupedQuery(schema, visible, filters, limit, sorts, agg!, slices);
   // The key is always read, a part hidden for reporting too (after the shown columns): a row opens by it.
   const keys = primaryKeys(schema);
-  const need = new Set([...visible, ...keys]);
-  const column = [...schema.map((f) => f.name).filter((n) => need.has(n)), ...keys.filter((k) => !schema.some((f) => f.name === k))];
+  // A Google Sheets data mart's sheet row is read too, shown or hidden, key or not: a Cmd+click opens the sheet on it. One more column of the same read, never a read of its own.
+  const sheetRow = [...schema.filter((f) => !f.joined && !f.isCalculated), ...(schema.hiddenFields ?? [])].some((f) => f.name === SHEET_ROW_FIELD) ? [SHEET_ROW_FIELD] : [];
+  const need = new Set([...visible, ...keys, ...sheetRow]);
+  const column = [...schema.map((f) => f.name).filter((n) => need.has(n)), ...[...new Set([...keys, ...sheetRow])].filter((k) => !schema.some((f) => f.name === k))];
   const filter = toTraverseFilters(schema, filters, slices);
   // The reader's sorts come first; the primary keys follow (unless already sorted) so "Load more" pages stay deterministic.
   const sort = [
