@@ -79,25 +79,40 @@ async function read(ctx: Ctx, martId: string): Promise<{ source: SheetSource | n
   return { source: { spreadsheetId, sheetId, columns }, complete: sheetId !== null && columns !== null };
 }
 
-/** How long a read is kept: the sheet's columns and the data mart's tab can change while the explorer is open (the OWOX app keeps its tab list as long). */
-export const SHEET_SOURCE_TTL_MS = 5 * 60_000;
-const cacheOf = perCtx(() => new Map<string, { at: number; value: Promise<SheetSource | null> }>());
+type Cached = { value: Promise<SheetSource | null>; /** The read has answered and its answer is kept. */ done: boolean };
+const cacheOf = perCtx(() => new Map<string, Cached>());
 
 /**
- * The Google Sheets tab a data mart is imported from, or null when it is not such a data mart. Read on the first ask and kept for five minutes;
- * a failed read, and one that could not find the tab or the columns, is asked again next time.
+ * The Google Sheets tab a data mart is imported from, or null when it is not such a data mart. Read on the first ask and kept for the session
+ * (until `forgetSheetSources`), so a second click asks nothing; a failed read, and one that could not find the tab or the columns, is asked again next time.
  * `connectorName` is what the data mart list says: any other connector answers at once, with no request.
  */
 export function sheetSourceOf(ctx: Ctx, martId: string, connectorName?: string): Promise<SheetSource | null> {
   if (connectorName && connectorName !== SHEETS_CONNECTOR) return Promise.resolve(null);
   const cache = cacheOf(ctx);
   const hit = cache.get(martId);
-  if (hit && Date.now() - hit.at < SHEET_SOURCE_TTL_MS) return hit.value;
-  const forget = () => { if (cache.get(martId)?.value === value) cache.delete(martId); };
-  const value: Promise<SheetSource | null> = read(ctx, martId).then((r) => { if (!r.complete) forget(); return r.source; }, (e) => { forget(); throw e; });
-  cache.set(martId, { at: Date.now(), value });
-  return value;
+  if (hit) return hit.value;
+  const forget = () => { if (cache.get(martId) === entry) cache.delete(martId); };
+  const entry: Cached = { done: false, value: read(ctx, martId).then((r) => { if (r.complete) entry.done = true; else forget(); return r.source; }, (e) => { forget(); throw e; }) };
+  cache.set(martId, entry);
+  return entry.value;
 }
+
+/** Whether `sheetSourceOf` answers with no request: another connector, or a read that is kept. */
+export function sheetSourceKnown(ctx: Ctx, martId: string, connectorName?: string): boolean {
+  return (!!connectorName && connectorName !== SHEETS_CONNECTOR) || cacheOf(ctx).get(martId)?.done === true;
+}
+
+/** Drops every kept read: the grid's Refresh reads the sheet's tab and columns again on the next click. */
+export function forgetSheetSources(ctx: Ctx) {
+  cacheOf(ctx).clear();
+}
+
+const wantedOf = perCtx(() => new Set<string>());
+/** A Cmd+click needed this data mart's sheet rows: from now on, for the session, the grid's plain reads of it name the row number. */
+export const wantSheetRows = (ctx: Ctx, martId: string) => { wantedOf(ctx).add(martId); };
+/** Whether the grid's reads of a data mart name its sheet row number. False until the first Cmd+click that needed it. */
+export const sheetRowsWanted = (ctx: Ctx, martId: string): boolean => wantedOf(ctx).has(martId);
 
 /** A row number as the grid's row holds it: a positive whole number, or null (no value, or several rows rolled into one cell). */
 export function sheetRowOf(value: unknown): number | null {

@@ -8,7 +8,7 @@ import { columnLetter } from './columnLetters';
 import { emptyText, isNumericType, rowsLabel, rawText } from '../format';
 import { withJoined, type JoinedSource } from '../../api/blendable';
 import { applyDraft, draftOf, isCalculatedMetric, isGrouped, keepVisible, NO_AGGREGATION, outputsOf, outputType, sanitizeAggregation, ungroupableColumn, type Aggregation, type Grouping, type AggregationDraft, type Output } from '../../model/aggregation';
-import { isSheetTechnicalField, joinedSheetRowOf, SHEET_ROW_FIELD, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from '../../api/sheet-source';
+import { forgetSheetSources, isSheetTechnicalField, joinedSheetRowOf, SHEET_ROW_FIELD, sheetRowsWanted, sheetSourceKnown, wantSheetRows, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from '../../api/sheet-source';
 import { columnTitle } from '../../model/fieldLabel';
 import { keepEmpty } from '../../model/empty-paths';
 import { dropUniqueSorts, keepUnique, uniqueField, uniqueKey, uniquePathsOf, withUniqueColumns } from '../../model/unique-count';
@@ -54,7 +54,7 @@ import { RuleBadges, type RuleMart } from './RuleBadges';
 import { ExportMenu } from './ExportMenu';
 import { forgetValues, suggestFromSearch } from '../../search/valueMatch';
 import { forgetSeenRows, rememberRow } from '../../records/seen-rows';
-import { buildRowQuery, forgetGridRows, useMartRows } from './useMartRows';
+import { buildRowQuery, forgetGridRows, sheetRowReadable, useMartRows } from './useMartRows';
 export { MartGrid } from './SeededGrid';
 import { useGridSelection } from './useGridSelection';
 import { Gutter, GridRow, HeaderCell, maxWidthOf, outputLabel, sortOf, type ColumnView, type RowActs } from './GridParts';
@@ -82,6 +82,8 @@ const memoPerPath = <T,>(compute: (path: string) => T) => {
   };
 };
 
+/** What a Cmd+click says while the sheet's tab, columns or row numbers are read. */
+const SHEET_LOADING = 'Loading the Google Sheets data…';
 /** What the grid says while a shown column cannot be grouped. */
 const blockedText = (field: Field) => `"${columnTitle(field)}" can't be grouped: hide it. Array, JSON and struct fields take no aggregation.`;
 
@@ -379,7 +381,11 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
   const wanted = useMemo(() => shown.flatMap((name) => schema.find((f) => f.name === name) ?? []), [shown, schema]);
   // A shown array, JSON or struct column with no rule would be a GROUP BY key the warehouse or the backend refuses: no grouped query goes out until it is hidden.
   const blocked = ungroupableColumn(wanted, gridAgg);
-  const query = useMemo(() => buildRowQuery(schema, shown, Object.values(filters), limit, gridSorts, gridAgg, Object.values(slices)), [schema, shown, filters, slices, gridSorts, limit, gridAgg]);
+  // The grid's reads name the Google Sheets row number only once a Cmd+click needed it (kept for the session): until then no read carries it. The tick shows the change to this grid.
+  const { ctx: sheetCtx } = useServices();
+  const [, setSheetTick] = useState(0);
+  const sheetRows = sheetRowsWanted(sheetCtx, martId);
+  const query = useMemo(() => buildRowQuery(schema, shown, Object.values(filters), limit, gridSorts, gridAgg, Object.values(slices), sheetRows), [schema, shown, filters, slices, gridSorts, limit, gridAgg, sheetRows]);
   // A folded band reads nothing: the query it last read stays, and a change made meanwhile is read once it opens.
   const [asked, setAsked] = useState(query);
   if (!paused && !blocked && asked !== query) setAsked(query);
@@ -817,6 +823,19 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
   };
   // The rows are memoised, so what they call must keep its identity: they reach the latest handlers through this one object.
   // Cmd or Ctrl click: the sheet opens on the cell the value was imported from, when the cell's data mart is a Google Sheets one. Anything else is said in the toast.
+  // How many reads of a sheet's tab and columns a Cmd+click is waiting for.
+  const [sheetReads, setSheetReads] = useState(0);
+  // A Cmd+click that is waiting for the grid to read the sheet row numbers: the row it was on, and what to open once its number is here.
+  const [sheetPending, setSheetPending] = useState<{ row: Row; source: SheetSource; name: string; title: string; waiting: { text: string } } | null>(null);
+  const openSheetLink = async (source: SheetSource, name: string, title: string, n: number | null) => {
+    // With no row (an aggregated value, or a joined cell that may hold several joined rows) the sheet opens with the field's whole column selected.
+    const link = sheetCellLink(source, name, n);
+    const note = link.at === 'sheet' ? 'The sheet\'s tab could not be read (the lookup needs the Editor role): the spreadsheet opens without the cell.'
+      // The connector's own fields have no column in the sheet: the row or the tab is all there is to open, and nothing is missing.
+      : (link.at === 'tab' || link.at === 'row') && !isSheetTechnicalField(name) ? `The sheet column of "${title}" was not found: its ${link.at === 'tab' ? 'tab' : 'row'} opens instead.` : null;
+    if (note) setNote({ text: note });
+    await ctx.ui.openExternal(link.url).catch(() => undefined);
+  };
   const openSheetCell = async (ri: number, ci: number) => {
     const row = rows?.[ri];
     const o = outputs[ci];
@@ -829,26 +848,62 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     const id = f.joined?.martId ?? martId;
     // A Unique Count and a calculated field are computed from no one column of the sheet.
     const stored = o.unique === undefined && !f.isCalculated;
-    let source: SheetSource | null;
-    try { source = stored ? await sheetSourceOf(ctx, id, model.marts.get(id)?.connectorName) : null; } catch (e) { say(`The Google Sheets source of "${title}" could not be read: ${errorMessage(e)}`); return; }
+    let source: SheetSource | null = null;
+    if (stored) {
+      const connector = model.marts.get(id)?.connectorName;
+      // The first click in a data mart reads its sheet's tab and columns through OWOX, which takes a moment: the bar and the toast say so. A kept read answers at once, with neither.
+      const waiting = sheetSourceKnown(ctx, id, connector) ? null : { text: SHEET_LOADING };
+      if (waiting) { setNote(waiting); setSheetReads((n) => n + 1); }
+      try { source = await sheetSourceOf(ctx, id, connector); } catch (e) { say(`The Google Sheets source of "${title}" could not be read: ${errorMessage(e)}`); return; } finally {
+        if (waiting) { setSheetReads((n) => n - 1); setNote((cur) => (cur === waiting ? null : cur)); }
+      }
+    }
     if (!source) { say(`"${title}" is not backed by a Google Sheets document.`); return; }
     // An aggregated value comes from several rows of the sheet: a function's result, a date bucket, any cell of a grouped row, a join that counts its rows.
     const aggregated = !!o.fn || !!o.bucket || grouped || /^COUNT/i.test(f.joined?.aggregateFunction ?? '');
-    // The sheet row is the data mart's key: the main mart's is read with every row, a joined mart's only as a shown column.
+    // The main mart's sheet row is read once a click asks for it; a joined mart's only as a shown column.
     const path = f.joined?.aliasPath;
     const rowField = f.joined ? schema.find((x) => !!x.joined && x.joined.aliasPath === path && (x.joined.originalName ?? x.name) === SHEET_ROW_FIELD) : undefined;
     const n = aggregated ? null : f.joined ? joinedSheetRowOf(rowField, row) : sheetRowOf(row[SHEET_ROW_FIELD]);
-    // A main data mart's own row is one row of the sheet: with no number for it, nothing can be named.
-    if (n === null && !aggregated && !f.joined) { say(`This row has no sheet row number: "${SHEET_ROW_FIELD}" is not the data mart's key.`); return; }
     const name = f.joined ? (f.joined.originalName ?? f.name) : f.name;
-    // With no row (an aggregated value, or a joined cell that may hold several joined rows) the sheet opens with the field's whole column selected.
-    const link = sheetCellLink(source, name, n);
-    const note = link.at === 'sheet' ? 'The sheet\'s tab could not be read (the lookup needs the Editor role): the spreadsheet opens without the cell.'
-      // The connector's own fields have no column in the sheet: the row or the tab is all there is to open, and nothing is missing.
-      : (link.at === 'tab' || link.at === 'row') && !isSheetTechnicalField(name) ? `The sheet column of "${title}" was not found: its ${link.at === 'tab' ? 'tab' : 'row'} opens instead.` : null;
-    if (note) setNote({ text: note });
-    await ctx.ui.openExternal(link.url).catch(() => undefined);
+    // A main data mart's own row is one row of the sheet, and its number may not be read yet.
+    if (n === null && !aggregated && !f.joined) {
+      if (SHEET_ROW_FIELD in row || !sheetRowReadable(schema, shown, Object.values(filters))) {
+        say(`The sheet row of this row could not be read: ${SHEET_ROW_FIELD in row ? 'the row holds no number for it' : `the data mart has no "${SHEET_ROW_FIELD}" field, or the grid shows or filters by a calculated metric`}.`);
+        return;
+      }
+      // The first click that needs the numbers: the grid reads its rows once more with the number in them, and keeps reading it for the session. The sheet opens when they are here.
+      const waiting = { text: SHEET_LOADING };
+      wantSheetRows(ctx, martId);
+      setSheetTick((t) => t + 1);
+      setNote(waiting);
+      setSheetPending({ row, source, name, title, waiting });
+      return;
+    }
+    await openSheetLink(source, name, title, n);
   };
+  const latestSheet = useLatest({ openSheetLink, pks });
+  useEffect(() => {
+    const p = sheetPending;
+    if (!p) return;
+    const done = (text?: string) => { setSheetPending(null); setNote((cur) => (cur === p.waiting ? (text ? { text } : null) : cur)); };
+    // The rows went away before the numbers came: the click opens nothing, and says so unless the grid already shows why.
+    if (error || blocked || charts) { done(error || blocked ? undefined : 'The sheet rows were not read: the table was left before they arrived. Cmd+click the cell again.'); return; }
+    // Still the rows read before the click, or the read is out.
+    if (reading || !rows || asked !== query || rows.some((r) => !(SHEET_ROW_FIELD in r))) {
+      // The view changed to one that cannot carry the number: nothing more will arrive.
+      if (asked === query && !reading && !asked?.column?.includes(SHEET_ROW_FIELD)) done('The sheet rows could not be read for this view. Cmd+click the cell again.');
+      return;
+    }
+    // The clicked row among the new rows: by its key, or with no key by every value it had.
+    const by = latestSheet.current.pks.length ? latestSheet.current.pks : Object.keys(p.row);
+    const found = rows.filter((r) => by.every((k) => JSON.stringify(r[k]) === JSON.stringify(p.row[k])));
+    if (found.length !== 1) { done(found.length ? 'The rows now hold their sheet rows. Cmd+click the cell again.' : 'The row was not found among the rows read again: it may have changed. Cmd+click a cell again.'); return; }
+    const n = sheetRowOf(found[0]![SHEET_ROW_FIELD]);
+    if (n === null) { done('The sheet row of this row could not be read: the row holds no number for it.'); return; }
+    done();
+    void latestSheet.current.openSheetLink(p.source, p.name, p.title, n);
+  }, [sheetPending, rows, reading, error, blocked, charts, asked, query, latestSheet, setNote]);
   const latest = useLatest({ startDrag, dragOver, pickCell, pickHeader, openRow, openSheetCell, dragMoved });
   const rowActs = useMemo<RowActs>(() => ({
     startDrag: (r, c, e) => latest.current.startDrag(r, c, e),
@@ -880,10 +935,10 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
       <Toast onDismiss={() => setNote(null)} stamp={note} returnTo={() => scroller.current}>{note?.text}</Toast>
       <BandTools slot={slot}>
         <button type="button" disabled={!hasFilters && !hasSorts && !hasSlices} onClick={() => edit(() => { setAllFilters({}); setAllSlices({}); setOwn(null); })} className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-sm hover:bg-accent disabled:opacity-50"><RotateCcw className="size-4" />Reset</button>
-        <button type="button" onClick={() => { if (holdable(query)) { holding.current = version + 1; onCardHold?.(); } else { holding.current = null; onRecount?.(); } onForgetFiltered?.(mainRules.length > 0 && answersMain(query)); onRefresh(); forgetGridRows(ctx, martId); forgetSeenRows(ctx, martId); forgetValues(ctx, martId); setJoinsFailed(false); setRefreshTick((n) => n + 1); setVersion((v) => v + 1); }} className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-sm hover:bg-accent"><RefreshCw className="size-4" />Refresh</button>
+        <button type="button" onClick={() => { if (holdable(query)) { holding.current = version + 1; onCardHold?.(); } else { holding.current = null; onRecount?.(); } onForgetFiltered?.(mainRules.length > 0 && answersMain(query)); onRefresh(); forgetGridRows(ctx, martId); forgetSheetSources(ctx); forgetSeenRows(ctx, martId); forgetValues(ctx, martId); setJoinsFailed(false); setRefreshTick((n) => n + 1); setVersion((v) => v + 1); }} className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-sm hover:bg-accent"><RefreshCw className="size-4" />Refresh</button>
         {!blocked && <ExportMenu martId={martId} martTitle={model.marts.get(martId)?.title ?? martId} schema={schema} visible={shown} aggregation={aggNow} uniqueCount={ucNow} filters={Object.values(filters)} slices={Object.values(slices)} sorts={gridSorts} ownSorts={own ?? NO_SORTS} rows={blocked ? null : read} hasMore={hasMore} loading={reading && !blocked} failed={charts && failed} charts={charts} onOpenChange={onExportOpen} run={run} storage={martStorage} joinsFailed={joinsFailed && !joinsRead} sources={joinsRead ? sources : undefined} edges={model.edges} titles={martTitles} joinedMarts={joinedMarts} />}
       </BandTools>
-      {loading && <div role="progressbar" aria-label="Loading rows" className="dm-busybar" />}
+      {(loading || sheetReads > 0 || !!sheetPending) && <div role="progressbar" aria-label={sheetReads > 0 || sheetPending ? 'Loading the Google Sheets data' : 'Loading rows'} className="dm-busybar" />}
       <div ref={scroller} data-scroll-root="" tabIndex={0} onKeyDown={charts ? undefined : onGridKey} onCopy={charts ? undefined : onCopy} onClickCapture={cancelDragClick} aria-busy={(loading && !!rows) || undefined} className={`dm-grid-root min-h-0 flex-1 overflow-auto ${loading && rows ? 'dm-stale' : ''}`}>
         <table className="dm-grid w-full border-collapse">
           <thead ref={head} className="dm-head sticky top-0 z-10">

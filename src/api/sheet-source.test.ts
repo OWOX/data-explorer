@@ -1,5 +1,5 @@
 import { stubCtx } from './test-ctx';
-import { joinedSheetRowOf, rangeStartColumn, SHEET_SOURCE_TTL_MS, sheetCellLink, sheetRowOf, sheetSourceOf, type SheetSource } from './sheet-source';
+import { joinedSheetRowOf, forgetSheetSources, rangeStartColumn, sheetCellLink, sheetRowOf, sheetSourceKnown, sheetSourceOf, type SheetSource } from './sheet-source';
 
 const detail = (configuration: Record<string, unknown>, name = 'GoogleSheets') => ({ id: 'm', definition: { connector: { source: { name, configuration: [configuration] } } } });
 const TABS = [{ value: 'First', url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=0' }, { value: 'Orders', url: 'https://docs.google.com/spreadsheets/d/abc/edit#gid=77' }];
@@ -63,18 +63,28 @@ test('a tab link to another spreadsheet is not used, and a missing spreadsheet f
   await expect(sheetSourceOf(ctxWith({ SheetName: 'Orders' }), 'm')).rejects.toThrow('names no spreadsheet');
 });
 
-test('a read is kept for five minutes, then asked again', async () => {
-  vi.useFakeTimers();
-  try {
-    const ctx = ctxWith({ SpreadsheetId: 'docs.google.com/a/owox.com/spreadsheets/d/abc/edit', SheetName: 'Orders' });
-    expect((await sheetSourceOf(ctx, 'm'))!.spreadsheetId).toBe('abc');
-    vi.advanceTimersByTime(SHEET_SOURCE_TTL_MS - 1);
-    await sheetSourceOf(ctx, 'm');
-    expect(ctx.owox.getJson).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(2);
-    await sheetSourceOf(ctx, 'm');
-    expect(ctx.owox.getJson).toHaveBeenCalledTimes(2);
-  } finally { vi.useRealTimers(); }
+test('a read is kept for the session, known without a request, and forgotten by a Refresh', async () => {
+  const ctx = ctxWith({ SpreadsheetId: 'docs.google.com/a/owox.com/spreadsheets/d/abc/edit', SheetName: 'Orders' });
+  expect(sheetSourceKnown(ctx, 'm')).toBe(false);
+  expect(sheetSourceKnown(ctx, 'm', 'Shopify')).toBe(true);
+  const reading = sheetSourceOf(ctx, 'm');
+  // Not known while the read is still out.
+  expect(sheetSourceKnown(ctx, 'm')).toBe(false);
+  expect((await reading)!.spreadsheetId).toBe('abc');
+  expect(sheetSourceKnown(ctx, 'm')).toBe(true);
+  await sheetSourceOf(ctx, 'm');
+  expect(ctx.owox.getJson).toHaveBeenCalledTimes(1);
+  expect(ctx.owox.postJson).toHaveBeenCalledTimes(2);
+  forgetSheetSources(ctx);
+  expect(sheetSourceKnown(ctx, 'm')).toBe(false);
+  await sheetSourceOf(ctx, 'm');
+  expect(ctx.owox.getJson).toHaveBeenCalledTimes(2);
+});
+
+test('a read that found no tab or columns is not known', async () => {
+  const ctx = ctxWith({ SpreadsheetId: 'abc', SheetName: 'Orders' }, () => { throw new Error('403'); });
+  await sheetSourceOf(ctx, 'm');
+  expect(sheetSourceKnown(ctx, 'm')).toBe(false);
 });
 
 test('a joined cell names a sheet row only when its join lists one row number', () => {

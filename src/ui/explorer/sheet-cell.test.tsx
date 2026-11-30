@@ -83,7 +83,7 @@ test('Cmd+click on a URL cell of a Google Sheets data mart with no sheet row ope
   cmdClick(within(cells('status')[0]!).getByRole('link'));
   await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(LINK));
   cmdClick(cells(plainColumn())[0]!);
-  expect(await within(document.body).findByText(/This row has no sheet row number/)).toBeInTheDocument();
+  expect(await within(document.body).findByText(/The sheet row of this row could not be read: the data mart has no/)).toBeInTheDocument();
   expect(open).toHaveBeenCalledTimes(1);
 });
 
@@ -103,4 +103,50 @@ test('a plain click on a URL cell still opens the URL', async () => {
   fireEvent.mouseDown(link); fireEvent.mouseUp(link); fireEvent.click(link);
   expect(open).toHaveBeenCalledTimes(1);
   expect((open.mock.calls[0] as unknown as [string])[0]).toContain(LINK);
+});
+
+test('the sheet row is read only after the first Cmd+click, which says it is loading, and the second click reads nothing', async () => {
+  const fixtures = demoFixtures();
+  const orders = fixtures.marts.find((m) => m.id === 'orders')!;
+  orders.connectorSourceName = 'GoogleSheets';
+  orders.sheet = { spreadsheetId: 'abc', sheetName: 'Orders', gid: 77, headers: orders.fields.map((f) => f.name) };
+  // As a member sets it up: their own key, the connector's row number hidden for reporting.
+  orders.fields = [...orders.fields, { name: '_owox_row_number', type: 'INT64', isHiddenForReporting: true }];
+  orders.rows.forEach((r, i) => { r._owox_row_number = i + 2; r.status = `row ${i + 2}`; });
+  const open = vi.fn(async () => {});
+  const mock = createMockCtx(fixtures, { latencyMs: 0 });
+  // The grid's read with the row numbers answers when the test lets it.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const traverse = vi.fn(async (id: string, o: Parameters<typeof mock.owox.dataMarts.traverseData>[1]) => { if (o.column?.includes('_owox_row_number')) await gate; return mock.owox.dataMarts.traverseData(id, o); });
+  const post = vi.fn(mock.owox.postJson);
+  const ctx = { ...mock, ui: { ...mock.ui, openExternal: open }, owox: { ...mock.owox, postJson: post as typeof mock.owox.postJson, dataMarts: { ...mock.owox.dataMarts, traverseData: traverse } } };
+  render(<AppServices ctx={ctx}><StoreProvider><App /></StoreProvider></AppServices>);
+  await waitFor(() => expect(cells('status').length).toBeGreaterThan(2));
+  const rowReads = () => traverse.mock.calls.filter(([, o]) => o.column?.includes('_owox_row_number')).length;
+  const sheetCalls = () => post.mock.calls.filter(([p]) => p.includes('/connectors/GoogleSheets/')).length;
+  const letter = String.fromCharCode(65 + orders.sheet.headers.indexOf('status'));
+  const row = (i: number) => /row (\d+)/.exec(cells('status')[i]!.textContent ?? '')![1]!;
+  // Until a click, no read names the row number and nothing asks about the sheet.
+  expect(rowReads()).toBe(0);
+  expect(sheetCalls()).toBe(0);
+
+  const first = row(1);
+  cmdClick(cells('status')[1]!);
+  expect(await within(document.body).findByText('Loading the Google Sheets data…')).toBeInTheDocument();
+  expect(await within(data()).findByRole('progressbar', { name: 'Loading the Google Sheets data' })).toBeInTheDocument();
+  await waitFor(() => expect(rowReads()).toBe(1));
+  expect(open).not.toHaveBeenCalled();
+  release();
+  await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(`https://docs.google.com/spreadsheets/d/abc/edit#gid=77&range=${letter}${first}`));
+  await waitFor(() => expect(within(document.body).queryByText('Loading the Google Sheets data…')).toBeNull());
+  expect(within(data()).queryByRole('progressbar')).toBeNull();
+
+  const reads = traverse.mock.calls.length;
+  cmdClick(cells('status')[2]!);
+  await waitFor(() => expect(open).toHaveBeenLastCalledWith(`https://docs.google.com/spreadsheets/d/abc/edit#gid=77&range=${letter}${row(2)}`));
+  // Kept: no warehouse read, no sheet lookup, no notice.
+  expect(traverse.mock.calls.length).toBe(reads);
+  expect(sheetCalls()).toBe(2);
+  expect(within(document.body).queryByText('Loading the Google Sheets data…')).toBeNull();
 });

@@ -4,7 +4,7 @@ import { vi } from 'vitest';
 import { stubCtx, traversalOf } from '../../api/test-ctx';
 import type { Traversal, TraverseOptions } from '../../sdk/types';
 import { AppServices, StoreProvider, useServices } from '../../state/store';
-import { GRID_CACHE_LIMIT, buildRowQuery, forgetGridRows, useMartRows } from './useMartRows';
+import { GRID_CACHE_LIMIT, buildRowQuery, forgetGridRows, useMartRows, sheetRowReadable } from './useMartRows';
 import { defaultColumns } from '../../model/columns';
 import type { Schema } from '../../model/types';
 
@@ -45,6 +45,32 @@ test('buildRowQuery reads and sorts by a key hidden for reporting, after the sho
     sort: [{ column: 'b', direction: 'desc' }, { column: 'id', direction: 'asc' }],
     limit: 11,
   });
+});
+
+test('buildRowQuery names a Google Sheets row number only when asked to, once, and does not sort by it', () => {
+  const hidden: Schema = Object.assign([f('a'), f('b')], { primaryKey: ['id'], hiddenFields: [f('id', true, 'INT64'), f('_owox_row_number', false, 'INT64')] });
+  const ask = (schema: Schema, visible: string[], filters: Parameters<typeof buildRowQuery>[2] = [], agg?: Parameters<typeof buildRowQuery>[5]) => buildRowQuery(schema, visible, filters, 10, [], agg, [], true);
+  // Not asked for: the read is what it always was.
+  expect(buildRowQuery(hidden, ['a'], [], 10)).toEqual({ column: ['a', 'id'], sort: [{ column: 'id', direction: 'asc' }], limit: 11 });
+  expect(ask(hidden, ['a'])).toEqual({ column: ['a', 'id', '_owox_row_number'], sort: [{ column: 'id', direction: 'asc' }], limit: 11 });
+  // Offered but not shown: read in schema order. As the key: named once.
+  const offered: Schema = Object.assign([f('_owox_row_number', false, 'INT64'), f('a')], {});
+  expect(ask(offered, ['a']).column).toEqual(['_owox_row_number', 'a']);
+  const key: Schema = Object.assign([f('a')], { primaryKey: ['_owox_row_number'], hiddenFields: [f('_owox_row_number', true, 'INT64')] });
+  expect(ask(key, ['a']).column).toEqual(['a', '_owox_row_number']);
+  // A data mart without the field gets nothing.
+  expect(ask(Object.assign([f('a')], {}), ['a']).column).toEqual(['a']);
+  // Nor does a read that shows or filters by a calculated metric, which OWOX groups by its other columns. A row-level calculated field changes nothing.
+  const calc: Schema = Object.assign([f('a'), { ...f('m', false, 'INT64'), isCalculated: true, calculatedLevel: 'metric' as const }, { ...f('c', false, 'INT64'), isCalculated: true, calculatedLevel: 'column' as const }], { hiddenFields: [f('_owox_row_number', false, 'INT64')] });
+  expect(ask(calc, ['a', 'm']).column).toEqual(['a', 'm']);
+  const onMetric = ask(calc, ['a'], [{ field: 'm', op: 'is_not_blank' }]);
+  expect(onMetric.filter).toHaveLength(1);
+  expect(onMetric.column).toEqual(['a']);
+  expect(ask(calc, ['a', 'c'], [{ field: 'c', op: 'is_not_blank' }]).column).toEqual(['a', 'c', '_owox_row_number']);
+  expect(sheetRowReadable(calc, ['a', 'm'], [])).toBe(false);
+  expect(sheetRowReadable(calc, ['a'], [])).toBe(true);
+  // A grouped read takes no extra column: it would split the groups.
+  expect(ask(hidden, ['a', 'b'], [], { aggregations: [{ column: 'b', function: 'COUNT' }], dateTrunc: [] }).column).toEqual(['a', 'b']);
 });
 
 test('no primary key means no sort', () => {
