@@ -844,7 +844,8 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     // With no row (an aggregated value, or a joined cell that may hold several joined rows) the sheet opens with the field's whole column selected.
     const link = sheetCellLink(source, name, n);
     const note = link.at === 'sheet' ? 'The sheet\'s tab could not be read (the lookup needs the Editor role): the spreadsheet opens without the cell.'
-      : link.at === 'tab' || (link.at === 'row' && !isSheetTechnicalField(name)) ? `The sheet column of "${title}" was not found: its ${link.at === 'tab' ? 'tab' : 'row'} opens instead.` : null;
+      // The connector's own fields have no column in the sheet: the row or the tab is all there is to open, and nothing is missing.
+      : (link.at === 'tab' || link.at === 'row') && !isSheetTechnicalField(name) ? `The sheet column of "${title}" was not found: its ${link.at === 'tab' ? 'tab' : 'row'} opens instead.` : null;
     if (note) setNote({ text: note });
     await ctx.ui.openExternal(link.url).catch(() => undefined);
   };
