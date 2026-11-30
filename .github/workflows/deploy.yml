@@ -22,20 +22,44 @@ jobs:
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
-        # A Test run still in progress for this commit is waited for, up to 20 minutes. No run, or a failed one, runs the tests here.
+        # Only a push run on main counts. One still in progress is waited for, up to 20 minutes.
+        # A failed one, or one still unfinished after the wait, stops the deploy. No run at all runs the tests here.
         run: |
           passed=false
+          running=false
           for attempt in $(seq 1 60); do
-            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --commit "$GITHUB_SHA" --json status,conclusion)
+            # A failed lookup is tried again. If none ever answers, the tests run here.
+            if ! runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --event push --branch main --commit "$GITHUB_SHA" --json status,conclusion); then
+              sleep 20
+              continue
+            fi
             if jq -e 'any(.[]; .conclusion == "success")' <<<"$runs" >/dev/null; then
               passed=true
+              running=false
               break
             fi
-            if ! jq -e 'any(.[]; .status != "completed")' <<<"$runs" >/dev/null; then
+            if jq -e 'any(.[]; .status != "completed")' <<<"$runs" >/dev/null; then
+              running=true
+              sleep 20
+              continue
+            fi
+            running=false
+            # A cancelled run says nothing about the commit, so it counts as no run. Any other ending is a failure.
+            if jq -e 'any(.[]; .conclusion != "success" and .conclusion != "cancelled")' <<<"$runs" >/dev/null; then
+              echo "::error::The Test run for $GITHUB_SHA failed on main. Fix the commit, or re-run that Test run until it passes, then re-run this deploy."
+              exit 1
+            fi
+            # A release published right after the push can arrive before GitHub lists the run, so an empty answer is asked again for a minute.
+            if [ "$attempt" -ge 4 ]; then
               break
             fi
             sleep 20
           done
+          # Running the tests here while the run on main is unfinished could deploy a commit that then fails on main.
+          if [ "$running" = true ]; then
+            echo "::error::The Test run for $GITHUB_SHA is still running on main. Re-run this deploy when it finishes."
+            exit 1
+          fi
           echo "passed=$passed" >> "$GITHUB_OUTPUT"
   test:
     needs: tested
