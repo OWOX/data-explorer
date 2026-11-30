@@ -7,6 +7,16 @@ export function withUrls(f: Fixtures): Fixtures {
   return f;
 }
 
+/** Test helper (`?sheetmart`): the orders are imported by the Google Sheets connector from a tab whose columns are the fields in order, with the member's own key and the sheet row hidden for reporting. */
+export function withSheetMart(f: Fixtures): Fixtures {
+  const orders = f.marts.find((m) => m.id === 'orders')!;
+  orders.connectorSourceName = 'GoogleSheets';
+  orders.sheet = { spreadsheetId: 'mock-source-sheet', sheetName: 'Orders', gid: 77, headers: orders.fields.map((x) => x.name) };
+  orders.fields = [...orders.fields, { name: '_owox_row_number', type: 'INT64', isHiddenForReporting: true }];
+  orders.rows.forEach((r, i) => { r._owox_row_number = i + 2; });
+  return f;
+}
+
 export function recordOpened<T extends Ctx>(ctx: T): T {
   const w = window as unknown as { __opened: string[] };
   w.__opened = [];
