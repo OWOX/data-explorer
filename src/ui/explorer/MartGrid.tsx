@@ -82,7 +82,7 @@ const memoPerPath = <T,>(compute: (path: string) => T) => {
   };
 };
 
-/** What a Cmd+click says while the sheet's tab, columns or row numbers are read. */
+/** What a Cmd+click says while the sheet's tab, columns or row numbers are read. It stays up, with the grid's progress bar, until the sheet opens or the wait ends another way. */
 const SHEET_LOADING = 'Loading the Google Sheets data…';
 /** What the grid says while a shown column cannot be grouped. */
 const blockedText = (field: Field) => `"${columnTitle(field)}" can't be grouped: hide it. Array, JSON and struct fields take no aggregation.`;
@@ -183,7 +183,8 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     if (gone.length) said.push(pausedNote('filter', gone));
   }
   // What the member applied that the request leaves out, said once in a toast: an incomplete filter, a function the field no longer allows, a failed Refresh.
-  const [note, setNote] = useState<{ text: string } | null>(null);
+  // `stay`: the notice does not hide itself (a wait that ends by its own event, not by a timer).
+  const [note, setNote] = useState<{ text: string; stay?: boolean } | null>(null);
   const [seenFailure, setSeenFailure] = useState(refreshError);
   if (seenFailure !== refreshError) {
     setSeenFailure(refreshError);
@@ -852,7 +853,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     if (stored) {
       const connector = model.marts.get(id)?.connectorName;
       // The first click in a data mart reads its sheet's tab and columns through OWOX, which takes a moment: the bar and the toast say so. A kept read answers at once, with neither.
-      const waiting = sheetSourceKnown(ctx, id, connector) ? null : { text: SHEET_LOADING };
+      const waiting = sheetSourceKnown(ctx, id, connector) ? null : { text: SHEET_LOADING, stay: true };
       if (waiting) { setNote(waiting); setSheetReads((n) => n + 1); }
       try { source = await sheetSourceOf(ctx, id, connector); } catch (e) { say(`The Google Sheets source of "${title}" could not be read: ${errorMessage(e)}`); return; } finally {
         if (waiting) { setSheetReads((n) => n - 1); setNote((cur) => (cur === waiting ? null : cur)); }
@@ -873,7 +874,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
         return;
       }
       // The first click that needs the numbers: the grid reads its rows once more with the number in them, and keeps reading it for the session. The sheet opens when they are here.
-      const waiting = { text: SHEET_LOADING };
+      const waiting = { text: SHEET_LOADING, stay: true };
       wantSheetRows(ctx, martId);
       setSheetTick((t) => t + 1);
       setNote(waiting);
@@ -932,7 +933,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     <div ref={frame} className={`dm-grid-frame flex max-h-[32rem] min-h-0 flex-col${charts ? ' dm-grid-frame-charts' : ''}`} style={charts && tableHeight.current ? { height: tableHeight.current } : undefined}>
       {!charts && renderConfig()}
       {addFields && addMart && <GroupFieldsPanel mart={addMart} anchor={addFields.anchor} button={addButton} visible={shown} onChange={changeColumns} onClose={closeAddFields} />}
-      <Toast onDismiss={() => setNote(null)} stamp={note} returnTo={() => scroller.current}>{note?.text}</Toast>
+      <Toast onDismiss={() => setNote(null)} stamp={note} persistent={!!note?.stay} returnTo={() => scroller.current}>{note?.text}</Toast>
       <BandTools slot={slot}>
         <button type="button" disabled={!hasFilters && !hasSorts && !hasSlices} onClick={() => edit(() => { setAllFilters({}); setAllSlices({}); setOwn(null); })} className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-sm hover:bg-accent disabled:opacity-50"><RotateCcw className="size-4" />Reset</button>
         <button type="button" onClick={() => { if (holdable(query)) { holding.current = version + 1; onCardHold?.(); } else { holding.current = null; onRecount?.(); } onForgetFiltered?.(mainRules.length > 0 && answersMain(query)); onRefresh(); forgetGridRows(ctx, martId); forgetSheetSources(ctx); forgetSeenRows(ctx, martId); forgetValues(ctx, martId); setJoinsFailed(false); setRefreshTick((n) => n + 1); setVersion((v) => v + 1); }} className="inline-flex h-8 items-center gap-1 rounded-md border bg-card px-2.5 text-sm hover:bg-accent"><RefreshCw className="size-4" />Refresh</button>

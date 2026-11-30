@@ -47,3 +47,20 @@ test('a Cmd+click leaves an open record as it is', async ({ page }) => {
   await page.waitForTimeout(1000);
   expect(await rowBand(page).innerText()).toBe(before);
 });
+
+test('the notice and the progress bar stay up for as long as the read takes', async ({ page }) => {
+  // Three slow steps in a row (the definition, the sheet's tab and columns, the rows): well past the 6 s a notice normally stays.
+  await page.goto('/?mock&sheetmart&latency=2600');
+  await expect(cellAt(page, 2, 1)).toBeVisible({ timeout: 30_000 });
+  // The grid's own first reads are over.
+  await expect(page.locator('#band-data [role=progressbar]')).toHaveCount(0, { timeout: 30_000 });
+  await cellAt(page, 2, 1).click(cmd);
+  await expect(notice(page)).toBeVisible();
+  await page.waitForTimeout(6700);
+  expect(await opened(page)).toEqual([]);
+  await expect(notice(page)).toBeVisible();
+  await expect(bar(page)).toBeVisible();
+  await expect.poll(() => opened(page), { timeout: 20_000 }).toHaveLength(1);
+  await expect(notice(page)).toHaveCount(0);
+  await expect(bar(page)).toHaveCount(0);
+});
