@@ -9,22 +9,43 @@ concurrency:
   group: deploy-owox-app
   cancel-in-progress: false
 jobs:
-  test:
+  # The Test workflow runs on every push to main. A release of a commit it already passed skips the tests.
+  tested:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      passed: ${{ steps.find.outputs.passed }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.2'
-          cache: npm
-      - run: npm ci
-      - run: npm test
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A Test run still in progress for this commit is waited for, up to 20 minutes. No run, or a failed one, runs the tests here.
+        run: |
+          passed=false
+          for attempt in $(seq 1 60); do
+            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --commit "$GITHUB_SHA" --json status,conclusion)
+            if jq -e 'any(.[]; .conclusion == "success")' <<<"$runs" >/dev/null; then
+              passed=true
+              break
+            fi
+            if ! jq -e 'any(.[]; .status != "completed")' <<<"$runs" >/dev/null; then
+              break
+            fi
+            sleep 20
+          done
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+  test:
+    needs: tested
+    if: needs.tested.outputs.passed != 'true'
+    uses: ./.github/workflows/test.yml
   # A job of its own: a failed deploy is re-run without the tests.
   deploy:
-    needs: test
+    needs: [tested, test]
+    # A skipped test job would skip this one too, so the condition names the two ways the commit counts as tested.
+    if: ${{ !cancelled() && (needs.tested.outputs.passed == 'true' || needs.test.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Holds VOID_TOKEN and accepts only main and v* tags, so a pushed branch cannot deploy to production.
