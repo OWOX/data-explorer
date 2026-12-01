@@ -54,3 +54,28 @@ Files: `src/ui/explorer/MartGrid.tsx`, `src/charts/ChartsBody.tsx`, `src/charts/
    - `unsupported` shows the note and sends no `havingGroupBy`;
    - no metric filter: no read carries `havingGroupBy`.
 7. Run `npm run lint`, `npx tsc -b`, and the full suite with `npx vitest run --poolOptions.threads.maxThreads=4`. All pass.
+
+## Task 3: narrowed chart reads keep the passing-keys read
+
+Why: OWOX 0.46.0 checks the metric filters with the read's own WHERE rules (`renderKeptGroupsJoin` in owox-data-marts `sql-clause-renderer.ts` renders `renderWhere(opts.filters)` inside the kept-groups subquery). A chart read that adds WHERE rules of its own (pie/bar "Other" and "(blank)", stacked series layers, heatmap axes) would change which groups pass, and its numbers would silently differ from the table. Example: table grouped by `country`, `SUM(revenue) > 100`; DE paid 90 + refunded 30, FR paid 40 + cancelled 70. The pie "Other" read (`status not_in ['paid']`) checks DE = 30 and FR = 70, none pass, "Other" is empty instead of 100. Follow-up for a clean fix: OWOX/owox-data-marts#1971.
+
+Rule: a chart read is **narrowed** when its `filter` holds a rule with no `function` that is not one of the table's own WHERE rules (the `filter` the chart was given, which is `traverseFilters` in MartGrid). A narrowed read never gets `havingGroupBy`. It gets the passing-keys `in` rule instead, as on `main`. Every other read keeps `havingGroupBy`.
+
+Files: `src/charts/having.ts`, `src/charts/having.test.ts`, `src/charts/useChartQuery.ts`, `src/charts/useChartQuery.test.tsx`, `src/charts/ChartsBody.tsx`, `src/ui/explorer/MartGrid.tsx` (only if the props change), `src/charts/queries.ts` (JSDoc only), `src/charts/charts-body.test.tsx`.
+
+1. `Having` gains `where: TraverseFilter[]` (the table's WHERE rules and slices that chart reads receive) and `keys: KeysPlan` (the passing-keys plan). Restore `keysPlan`, `keysOutcome`, `numberKey`, `isUnsafeKey` and `IN_LIST_MAX` from `git show 78d7800:src/charts/havingKeys.ts` into `src/charts/having.ts` (or a sibling `src/charts/havingKeys.ts` if that keeps files focused) with their tests from `git show 78d7800:src/charts/havingKeys.test.ts`. Drop the `off` kind's role in deciding whether `havingGroupBy` is used: `havingOf` still decides that.
+2. `withHaving(o, h, keys)`: if `o` is narrowed (compare rules with a stable JSON of each rule against `h.where`), do not add metric filters, aggregation pairs or `havingGroupBy`. Instead:
+   1. keys plan `fallback`, or outcome `fallback` (more than 500 keys, a NULL key, mixed types): return `{ kind: 'conflict', reason: 'grouping' }`. The error message: `This chart can't apply the table's filters on aggregates for this grouping.`
+   2. keys still loading: return a `pending` result; `useChartQuery` sends nothing and reports `loading: true`.
+   3. keys read failed: `useChartQuery` returns that error with the keys read's `retry`.
+   4. outcome `empty` (no group passes): `useChartQuery` sends nothing and returns `rows: []`.
+   5. outcome `rule`: send `o` with the `in` rule appended (or `o` unchanged when the rule is null, the no-key case).
+   Keep the existing conflict for a read that groups by a metric-filter column (not narrowed case) and its message.
+3. `useChartQuery`: run the keys read through the same cache/flight path (an inner `useChartQuery`-style read with the plan's options, `null` when no narrowed read needs it), so many narrowed reads share one keys read and nothing is read when no narrowed read is on screen. Respect `hold` the same way for the keys read.
+4. `ChartsBody` / `MartGrid`: pass what `Having` needs (`where`, keys plan). The `unsupported` note stays as is.
+5. Fix the `sankeyLowQuery` JSDoc in `queries.ts`: it must say the `is_not_blank` rule is left out under a `Having`.
+6. Tests:
+   1. `having.test.ts`: a pie Other read (`is_not_blank` + `not_in`) is narrowed and gets the `in` rule, no `havingGroupBy`, no added metric filter; a plain top-values read with the table's own WHERE rule is not narrowed and gets `havingGroupBy`; each keys outcome (fallback, empty, rule, null rule) maps as in step 2.
+   2. `useChartQuery.test.tsx`: two narrowed reads under one context cause exactly one keys read; a narrowed read waits for the keys read and then sends the `in` rule; outcome empty returns `rows: []` and sends no read; no narrowed read on screen sends no keys read.
+   3. `charts-body.test.tsx`: with a grid grouped by one column and a SUM filter and a pie/bar whose "Other" is read, the Other read carries `status not_in` plus the `in` rule on the grid key and no `havingGroupBy`; the top read carries `havingGroupBy`.
+7. `npm run lint`, `npx tsc -b`, full suite `npx vitest run --maxWorkers=4`.
