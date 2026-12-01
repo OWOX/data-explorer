@@ -815,6 +815,17 @@ describe('the grid\'s metric filters reach every chart read through havingGroupB
     expect(read.filter).toEqual(expect.arrayContaining([expect.objectContaining({ column: 'amount', function: 'SUM' })]));
   });
 
+  test('a pie Other read is narrowed: it carries the not_in rule and the passing keys, no havingGroupBy; the top read carries havingGroupBy', async () => {
+    const t = await charts({ columns: ['products__title', 'amount'], aggregations: [{ column: 'amount', function: 'SUM' }], fl: sumOver, charts: { charts: [{ id: 'p', kind: 'pie', measure: 'amount', dimension: 'products__title' }] } });
+    await waitFor(() => expect(data().querySelector('[data-slice="Other"]')).not.toBeNull());
+    const other = t.queries.find((q) => q.filter?.some((f) => f.operator === 'not_in'))!;
+    expect(other.havingGroupBy).toBeUndefined();
+    expect(other.filter!.some((f) => f.function)).toBe(false);
+    expect(other.filter).toEqual(expect.arrayContaining([expect.objectContaining({ column: 'products__title', operator: 'in' })]));
+    const top = t.queries.find((q) => carries(q) && q.limit === TOP_N)!;
+    expect(top.havingGroupBy).toEqual({ column: ['products__title'] });
+  });
+
   test('no metric filter: no read carries havingGroupBy', async () => {
     const t = await charts({ ...grouped, fl: [], charts: pie });
     await waitFor(() => expect(data().querySelector('[data-slice]')).not.toBeNull());

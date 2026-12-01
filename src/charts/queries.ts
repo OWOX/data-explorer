@@ -196,6 +196,7 @@ export function sankeyFlowQuery(dims: Field[], measure: Measure, filter: Travers
 /**
  * The smallest combinations: the flow read sorted the other way, a few rows. Read only when a metric's flow read is capped, to see whether the left-out flows hold a negative.
  * A HAVING `is_not_blank` on the aggregate keeps NULL sums out of the rows, so they cannot fill the few the read returns and hide the smallest real sum.
+ * Under a `Having` (`underHaving`) that rule is left out: `withHaving` rejects a read with a HAVING rule of its own.
  */
 export function sankeyLowQuery(dims: Field[], measure: Measure, filter: TraverseFilter[], counter?: Field | null, underHaving = false): TraverseOptions {
   const o = sankeyFlowQuery(dims, measure, filter, counter);

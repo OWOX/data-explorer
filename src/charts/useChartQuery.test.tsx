@@ -316,7 +316,7 @@ describe('a read under way for a superset', () => {
 describe('under a HavingContext', () => {
   const grain = { column: ['status', 'country'] };
   const filter = { column: 'revenue', operator: 'gt' as const, value: 100, function: 'SUM' as const };
-  const having: Having = { filters: [filter], grain };
+  const having: Having = { filters: [filter], grain, where: [], keys: { kind: 'fallback' } };
   const under = (traverseData: ReturnType<typeof vi.fn>, h: Having | null) => {
     const base = setup(traverseData);
     return ({ children }: { children: ReactNode }) => <HavingContext.Provider value={h}>{base({ children })}</HavingContext.Provider>;
@@ -353,5 +353,65 @@ describe('under a HavingContext', () => {
     const filtered = renderHook(() => useChartQuery('m', { column: ['status'] }, 0, joins), { wrapper: ({ children }: { children: ReactNode }) => <HavingContext.Provider value={having}>{ctxWrap({ children })}</HavingContext.Provider> });
     await waitFor(() => expect(filtered.result.current.rows).not.toBeNull());
     expect(traverseData).toHaveBeenCalledTimes(2);
+  });
+
+  describe('a narrowed read', () => {
+    const keys = { kind: 'read' as const, key: 'status', options: { column: ['status', 'revenue'], limit: 501 } };
+    const narrowedHaving: Having = { filters: [filter], grain: { column: ['status'] }, where: [], keys };
+    const own = { column: 'status', operator: 'not_in' as const, value: ['paid'] };
+    const isKeys = (o: TraverseOptions) => o.limit === 501;
+    const asKeys = (rows: Row[]) => vi.fn(async (_id: string, o: TraverseOptions) => traversalOf(isKeys(o) ? rows : [{ other: 1 }]));
+
+    test('two narrowed reads cause one keys read; each sends the in rule after it', async () => {
+      const traverseData = asKeys([{ status: 'a' }, { status: 'b' }]);
+      const wrapper = under(traverseData, narrowedHaving);
+      const one = renderHook(() => useChartQuery('m', { column: ['x'], filter: [own] }, 0), { wrapper });
+      const two = renderHook(() => useChartQuery('m', { column: ['y'], filter: [own] }, 0), { wrapper });
+      await waitFor(() => expect(one.result.current.rows).not.toBeNull());
+      await waitFor(() => expect(two.result.current.rows).not.toBeNull());
+      expect(traverseData.mock.calls.filter(([, o]) => isKeys(o))).toHaveLength(1);
+      expect(traverseData).toHaveBeenCalledWith('m', { column: ['x'], filter: [own, { column: 'status', operator: 'in', value: ['a', 'b'] }] });
+    });
+
+    test('waits for the keys read and sends nothing before it', async () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => { release = r; });
+      const traverseData = vi.fn(async (_id: string, o: TraverseOptions) => { if (isKeys(o)) await gate; return traversalOf(isKeys(o) ? [{ status: 'a' }] : [{ other: 1 }]); });
+      const { result } = renderHook(() => useChartQuery('m', { column: ['x'], filter: [own] }, 0), { wrapper: under(traverseData, narrowedHaving) });
+      await waitFor(() => expect(traverseData).toHaveBeenCalledTimes(1));
+      expect(result.current).toMatchObject({ rows: null, loading: true });
+      await act(async () => { release(); await Promise.resolve(); });
+      await waitFor(() => expect(result.current.rows).toEqual([{ other: 1 }]));
+      expect(traverseData).toHaveBeenCalledTimes(2);
+    });
+
+    test('no passing group returns no rows and sends no read of its own', async () => {
+      const traverseData = asKeys([]);
+      const { result } = renderHook(() => useChartQuery('m', { column: ['x'], filter: [own] }, 0), { wrapper: under(traverseData, narrowedHaving) });
+      await waitFor(() => expect(result.current).toMatchObject({ rows: [], loading: false }));
+      expect(traverseData).toHaveBeenCalledTimes(1);
+    });
+
+    test('a failed keys read is the error, and retry reads the keys again', async () => {
+      const traverseData = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(traversalOf([{ status: 'a' }]));
+      const { result } = renderHook(() => useChartQuery('m', { column: ['x'], filter: [own] }, 0), { wrapper: under(traverseData, narrowedHaving) });
+      await waitFor(() => expect((result.current.error as Error)?.message).toBe('boom'));
+      act(() => result.current.retry());
+      await waitFor(() => expect(traverseData).toHaveBeenCalledTimes(2));
+    });
+
+    test('a grouping the keys cannot follow is a conflict error and sends nothing', () => {
+      const traverseData = vi.fn(async () => traversalOf([]));
+      const { result } = renderHook(() => useChartQuery('m', { column: ['x'], filter: [own] }, 0), { wrapper: under(traverseData, { ...narrowedHaving, keys: { kind: 'fallback' } }) });
+      expect(result.current.error).toBeInstanceOf(HavingConflictError);
+      expect(traverseData).not.toHaveBeenCalled();
+    });
+
+    test('no narrowed read on screen sends no keys read', async () => {
+      const traverseData = asKeys([{ status: 'a' }]);
+      const { result } = renderHook(() => useChartQuery('m', { column: ['x'] }, 0), { wrapper: under(traverseData, narrowedHaving) });
+      await waitFor(() => expect(result.current.rows).not.toBeNull());
+      expect(traverseData.mock.calls.some(([, o]) => isKeys(o))).toBe(false);
+    });
   });
 });

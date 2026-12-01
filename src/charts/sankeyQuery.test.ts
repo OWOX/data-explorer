@@ -53,7 +53,7 @@ test('the low read is the flow read sorted the other way, a few rows', () => {
 test('under the grid\'s metric filters the low read has no rule with a function, and withHaving gives it havingGroupBy', () => {
   const low = sankeyLowQuery([src, dst], sum, base, null, true);
   expect(low.filter ?? []).toEqual(base);
-  const sent = withHaving(low, { filters: [{ column: 'price', operator: 'gt', value: 5, function: 'SUM' }], grain: { column: ['source'] } });
+  const sent = withHaving(low, { filters: [{ column: 'price', operator: 'gt', value: 5, function: 'SUM' }], grain: { column: ['source'] }, where: base, keys: { kind: 'fallback' } });
   expect(isConflict(sent)).toBe(false);
   const o = sent as TraverseOptions;
   expect(o.filter!.filter((f) => f.function)).toEqual([{ column: 'price', operator: 'gt', value: 5, function: 'SUM' }]);

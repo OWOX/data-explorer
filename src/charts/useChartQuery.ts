@@ -5,7 +5,7 @@ import type { Ctx, Row, TraverseOptions } from '../sdk/types';
 import { useServices } from '../state/store';
 import { useLatest } from '../ui/useLatest';
 import { answers, partsOf, stable, type JoinGrain, type QueryParts } from './answers';
-import { HavingConflictError, isConflict, withHaving, type Having } from './having';
+import { HavingConflictError, isConflict, isNarrowed, isPlan, withHaving, type Having, type HavingConflict } from './having';
 
 /** The table's metric filters and grouping: every chart read made under it carries them. */
 export const HavingContext = createContext<Having | null>(null);
@@ -66,16 +66,29 @@ function joinable(ctx: Ctx, key: string, martId: string, version: number, asked:
  * `hold` keeps a read that is not under way from starting (a cache hit or a flight is still used); it starts when the hold ends, if the key is still the same.
  */
 export function useChartQuery(martId: string, given: TraverseOptions | null, version: number, joins?: JoinGrain, givenReuse?: TraverseOptions | null, hold = false): ChartResult {
-  const { ctx } = useServices();
   const having = useContext(HavingContext);
+  // The keys read is made only for a narrowed read, and through the same cache and flights, so many narrowed reads share one.
+  const narrowed = !!(given && having && isNarrowed(given, having));
+  const keysOptions = narrowed && having!.keys.kind === 'read' ? having!.keys.options : null;
+  const keysRead = useRead(martId, keysOptions, version, undefined, null, hold);
   // The cache key and the subset rule see the options as sent, so reads under different filters never share an entry.
-  const withRule = given && having ? withHaving(given, having) : given;
-  const conflict = withRule && isConflict(withRule) ? withRule : null;
-  const options = withRule && !isConflict(withRule) ? withRule : null;
-  const reuseRule = givenReuse && having ? withHaving(givenReuse, having) : givenReuse;
-  const reuse = reuseRule && isConflict(reuseRule) ? null : reuseRule;
-  const conflictColumn = conflict?.column;
-  const conflictError = useMemo(() => (conflictColumn === undefined ? null : new HavingConflictError(conflictColumn)), [conflictColumn]);
+  const withRule = given && having ? withHaving(given, having, keysRead.rows) : given;
+  const reuseRule = givenReuse && having ? withHaving(givenReuse, having, keysRead.rows) : givenReuse;
+  const reuse = reuseRule && isPlan(reuseRule) ? reuseRule : null;
+  const options = withRule && isPlan(withRule) ? withRule : null;
+  const own = useRead(martId, options, version, joins, reuse, hold, isConflict(withRule) ? withRule : null);
+  if (!withRule || isPlan(withRule) || isConflict(withRule)) return own;
+  if (withRule.kind === 'empty') return { rows: [], error: null, loading: false, held: false, retry: own.retry };
+  // Pending: the keys read decides, or fails with its own retry.
+  if (keysRead.error) return { rows: null, error: keysRead.error, loading: false, held: false, retry: keysRead.retry };
+  return { rows: null, error: null, loading: true, held: keysRead.held, retry: keysRead.retry };
+}
+
+function useRead(martId: string, options: TraverseOptions | null, version: number, joins: JoinGrain | undefined, reuse: TraverseOptions | null, hold: boolean, conflict: HavingConflict | null = null): ChartResult {
+  const { ctx } = useServices();
+  // '' is the grouping conflict, a column name is the column one.
+  const conflictId = conflict ? ('column' in conflict ? conflict.column : '') : null;
+  const conflictError = useMemo(() => (conflictId === null ? null : new HavingConflictError(conflictId || undefined)), [conflictId]);
   const [attempt, setAttempt] = useState(0);
   const held = useLatest(hold);
   // The key whose read was held back, so the end of the hold can start it.
