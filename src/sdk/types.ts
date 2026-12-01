@@ -31,6 +31,8 @@ export type TraverseOptions = {
   aggregation?: AggregationRule[];
   dateTrunc?: DateTruncRule[];
   uniqueCount?: string[];
+  /** The grouping the metric filters are checked at (OWOX 0.46.0+); the read's own grouping then ignores them. */
+  havingGroupBy?: { column: string[]; dateTrunc?: DateTruncRule[] };
   limit?: number;
   /** Ask OWOX for the row count of the read without its limit; it costs one more warehouse query. */
   includeTotalRowCount?: boolean;

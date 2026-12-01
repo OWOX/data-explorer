@@ -25,7 +25,7 @@ function OpenLink({ charts }: { charts: ChartSettings }) {
 // Orders: a primary key, a date, a number and a string; Products joins it with a number of its own (price).
 const COLUMNS = ['id', 'status', 'amount', 'created_at', 'products__price'];
 
-function setup(opts: { charts?: ChartSettings; columns?: string[]; gate?: Promise<void>; fail?: (o: TraverseOptions) => boolean; mapRow?: (row: Row) => Row; aggregations?: { column: string; function: string }[]; calc?: boolean; uc?: boolean; /** Saved filters (a `fn` makes one a HAVING rule). */ fl?: unknown[]; /** Holds the keys read (a HAVING rule's, limit 501) until it resolves. */ hold?: Promise<void>; /** While its `current` is set, every read of orders waits for it. */ block?: { current: Promise<void> | null }; fixtures?: Fixtures } = {}) {
+function setup(opts: { charts?: ChartSettings; columns?: string[]; gate?: Promise<void>; fail?: (o: TraverseOptions) => boolean; mapRow?: (row: Row) => Row; aggregations?: { column: string; function: string }[]; calc?: boolean; uc?: boolean; /** Saved filters (a `fn` makes one a HAVING rule). */ fl?: unknown[]; /** While its `current` is set, every read of orders waits for it. */ block?: { current: Promise<void> | null }; fixtures?: Fixtures } = {}) {
   const base = createMockCtx(opts.fixtures ?? demoFixtures(), { latencyMs: 0 });
   const queries: TraverseOptions[] = [];
   const real = base.owox.dataMarts.traverseData.bind(base.owox.dataMarts);
@@ -41,7 +41,7 @@ function setup(opts: { charts?: ChartSettings; columns?: string[]; gate?: Promis
         const d = await (base.owox.getJson as (p: string, ...r: unknown[]) => Promise<{ schema?: { fields?: unknown[] } }>)(path, ...rest);
         return path === '/api/data-marts/orders' ? { ...d, schema: { ...d.schema, fields: [...(d.schema?.fields ?? []), { name: 'net', type: 'NUMERIC', calculated: { level: 'metric' } }] } } : d;
       }) as Ctx['owox']['getJson'] : base.owox.getJson,
-      dataMarts: { ...base.owox.dataMarts, traverseData: (id, o) => { if (id === 'orders') queries.push(o); if (id === 'orders' && opts.fail?.(o)) return Promise.reject(new Error('range failed')); const held = id === 'orders' && opts.block?.current ? opts.block.current : id === 'orders' && opts.hold && o.limit === 501 ? opts.hold : Promise.resolve(); const tr = held.then(() => (id === 'orders' && opts.calc ? real(id, calcOf(o)).then((x) => ({ ...x, rowChunks: async function* () { for await (const c of x.rowChunks()) yield c.map((r) => ({ ...r, net: 42 })); } })) : real(id, o))); const map = opts.mapRow; return map ? tr.then((x) => ({ ...x, rowChunks: async function* () { for await (const c of x.rowChunks()) yield c.map(map); } })) : tr; } } },
+      dataMarts: { ...base.owox.dataMarts, traverseData: (id, o) => { if (id === 'orders') queries.push(o); if (id === 'orders' && opts.fail?.(o)) return Promise.reject(new Error('range failed')); const held = id === 'orders' && opts.block?.current ? opts.block.current : Promise.resolve(); const tr = held.then(() => (id === 'orders' && opts.calc ? real(id, calcOf(o)).then((x) => ({ ...x, rowChunks: async function* () { for await (const c of x.rowChunks()) yield c.map((r) => ({ ...r, net: 42 })); } })) : real(id, o))); const map = opts.mapRow; return map ? tr.then((x) => ({ ...x, rowChunks: async function* () { for await (const c of x.rowChunks()) yield c.map(map); } })) : tr; } } },
     collections: <T,>(name: string) => {
       const c = base.collections<T>(name);
       if (name === GRID_COLUMNS_COLLECTION) return { get: (id: string) => c.get(id), put: (id: string, d: T) => { gridPuts(id, d); return c.put(id, d); } };
@@ -783,42 +783,61 @@ test('a time series on a hidden date lists its own kind in Chart type', async ()
   expect(within(menu).getByRole('menuitemradio', { name: 'Time series' })).toHaveAttribute('aria-checked', 'true');
 });
 
-test('the charts follow a HAVING filter through the keys read when no number column is shown', async () => {
-  const fx = demoFixtures();
-  const keyless = { ...fx, marts: fx.marts.map((m) => (m.id === 'orders' ? { ...m, fields: m.fields.map((f) => ({ ...f, isPrimaryKey: false })) } : m)) };
-  const t = await charts({ columns: ['status', 'acquisition_session_id'], aggregations: [{ column: 'acquisition_session_id', function: 'COUNT_DISTINCT' }], fl: [ruleTuple('acquisition_session_id', { field: 'acquisition_session_id', op: 'gt', value: 5, fn: 'COUNT_DISTINCT' }, true)], fixtures: keyless });
-  // The keys read goes out (limit 501) although no number is shown, and the charts follow its groups with an `in` rule.
-  await waitFor(() => expect(t.queries.some((q) => q.limit === 501)).toBe(true));
-  await waitFor(() => expect(t.queries.some((q) => q.filter?.some((r) => r.column === 'status' && r.operator === 'in'))).toBe(true));
-});
+describe('the grid\'s metric filters reach every chart read through havingGroupBy', () => {
+  const sumOver = [ruleTuple('amount', { field: 'amount', op: 'gt', value: 5, fn: 'SUM' }, true)];
+  const grouped = { columns: ['status', 'acquisition_session_id', 'amount'], aggregations: [{ column: 'amount', function: 'SUM' }], fl: sumOver };
+  const pie = { charts: [{ id: 'p', kind: 'pie' as const, measure: 'amount', dimension: 'status' }] };
+  const carries = (q: TraverseOptions) => !!q.havingGroupBy;
 
-describe('the HAVING keys read is sent only when something uses its rule', () => {
-  const keyless = (numbers: boolean) => {
-    const fx = demoFixtures();
-    return { ...fx, marts: fx.marts.map((m) => (m.id === 'orders' ? { ...m, fields: m.fields.filter((f) => numbers || f.type !== 'NUMERIC').map((f) => ({ ...f, isPrimaryKey: false })) } : m)) };
-  };
-  const having = [ruleTuple('acquisition_session_id', { field: 'acquisition_session_id', op: 'gt', value: 5, fn: 'COUNT_DISTINCT' }, true)];
-  const open = async (o: Parameters<typeof setup>[0]) => {
-    const t = setup({ columns: ['status', 'acquisition_session_id'], aggregations: [{ column: 'acquisition_session_id', function: 'COUNT_DISTINCT' }], fl: having, fixtures: keyless(false), ...o });
-    await t.seeded;
-    t.view();
-    await waitFor(() => expect(within(data()).getAllByRole('row').some((r) => r.querySelector('td')?.textContent)).toBe(true));
-    const before = t.queries.length;
-    await userEvent.click(radio('Charts'));
-    return { t, before };
-  };
-  test('the chart set can draw nothing: no keys read', async () => {
-    const { t, before } = await open({});
-    await waitFor(() => expect(data().querySelector('[data-chart-empty]')).not.toBeNull());
-    await new Promise((r) => setTimeout(r, 300));
-    expect(t.queries.slice(before).some((q) => q.limit === 501)).toBe(false);
+  test('a grid grouped by two columns with a SUM filter: a chart read carries both columns and the SUM filter, and its aggregation holds the SUM pair', async () => {
+    const t = await charts({ ...grouped, charts: pie });
+    await waitFor(() => expect(data().querySelector('[data-slice]')).not.toBeNull());
+    const read = t.queries.find((q) => carries(q) && q.column?.includes('status') && !q.dateTrunc)!;
+    expect(read.havingGroupBy!.column).toEqual(['status', 'acquisition_session_id']);
+    expect(read.filter).toEqual(expect.arrayContaining([expect.objectContaining({ column: 'amount', operator: 'gt', value: 5, function: 'SUM' })]));
+    expect(read.aggregation).toEqual(expect.arrayContaining([{ column: 'amount', function: 'SUM' }]));
+    expect(read.aggregation!.filter((a) => a.column === 'amount' && a.function === 'SUM')).toHaveLength(1);
   });
-  test('every chart hidden and no scorecard to show: no keys read', async () => {
-    // Keyless orders whose number (amount) is not shown: nothing to score, and no chart to draw it.
-    const { t, before } = await open({ fixtures: keyless(true), charts: { charts: [] } });
-    await waitFor(() => expect(data().querySelector('[data-chart-panels-row]')).not.toBeNull());
-    await new Promise((r) => setTimeout(r, 300));
-    expect(t.queries.slice(before).some((q) => q.limit === 501)).toBe(false);
+
+  test('a NULL group: the read carries the grain unchanged and the chart draws the blank value', async () => {
+    const t = await charts({ ...grouped, charts: pie, mapRow: (r) => ('status' in r && r.status === 'paid' ? { ...r, status: null } : r) });
+    await waitFor(() => expect(data().querySelector('[data-slice="(blank)"]')).not.toBeNull());
+    const read = t.queries.find((q) => carries(q) && q.column?.includes('status') && !q.dateTrunc)!;
+    expect(read.havingGroupBy).toEqual({ column: ['status', 'acquisition_session_id'] });
+    expect(read.filter!.some((f) => f.operator === 'is_not_blank')).toBe(false);
+  });
+
+  test('run totals: a scorecard read carries the grain and the metric filter and shows the count the mock returns', async () => {
+    const t = await charts({ ...grouped, charts: { charts: [] }, mapRow: (r) => ('Unique Count' in r ? { ...r, 'Unique Count': 7 } : r) });
+    await waitFor(() => expect(group('orders')!.querySelector('[data-card^="records:"] [data-card-value]')?.textContent).toBe('7'));
+    const read = t.queries.find((q) => carries(q) && q.uniqueCount && !q.dateTrunc)!;
+    expect(read.havingGroupBy!.column).toEqual(['status', 'acquisition_session_id']);
+    expect(read.filter).toEqual(expect.arrayContaining([expect.objectContaining({ column: 'amount', function: 'SUM' })]));
+  });
+
+  test('a pie Other read is narrowed: it carries the not_in rule and the passing keys, no havingGroupBy; the top read carries havingGroupBy', async () => {
+    const t = await charts({ columns: ['products__title', 'amount'], aggregations: [{ column: 'amount', function: 'SUM' }], fl: sumOver, charts: { charts: [{ id: 'p', kind: 'pie', measure: 'amount', dimension: 'products__title' }] } });
+    await waitFor(() => expect(data().querySelector('[data-slice="Other"]')).not.toBeNull());
+    const other = t.queries.find((q) => q.filter?.some((f) => f.operator === 'not_in'))!;
+    expect(other.havingGroupBy).toBeUndefined();
+    expect(other.filter!.some((f) => f.function)).toBe(false);
+    expect(other.filter).toEqual(expect.arrayContaining([expect.objectContaining({ column: 'products__title', operator: 'in' })]));
+    const top = t.queries.find((q) => carries(q) && q.limit === TOP_N)!;
+    expect(top.havingGroupBy).toEqual({ column: ['products__title'] });
+  });
+
+  test('no metric filter: no read carries havingGroupBy', async () => {
+    const t = await charts({ ...grouped, fl: [], charts: pie });
+    await waitFor(() => expect(data().querySelector('[data-slice]')).not.toBeNull());
+    expect(t.queries.some(carries)).toBe(false);
+  });
+
+  test('a grouping the backend cannot carry shows the note and sends no havingGroupBy', async () => {
+    const fx = demoFixtures();
+    const withTags = { ...fx, marts: fx.marts.map((m) => (m.id === 'orders' ? { ...m, fields: [...m.fields, { name: 'tags', type: 'STRING', mode: 'REPEATED' as const }] } : m)) };
+    const t = await charts({ calc: true, columns: ['status', 'tags', 'net'], fl: [ruleTuple('net', { field: 'net', op: 'gt', value: 10 }, false)], fixtures: withTags, charts: pie });
+    await waitFor(() => expect(data().querySelector('[data-chart-note]')).toHaveTextContent("Charts can't apply filters on aggregates for this grouping."));
+    expect(t.queries.some(carries)).toBe(false);
   });
 });
 
@@ -973,41 +992,6 @@ test('the Count Unique card menu lists the shown metrics, not a hidden calculate
   expect(within(menu).getAllByRole('menuitemradio').map((o) => o.textContent)).toEqual(['Count Unique', 'Amount · Sum']);
 });
 
-test('a filter on a calculated metric reaches no chart query: the keys read carries it and the charts follow its groups', async () => {
-  const t = await charts({ calc: true, columns: ['status', 'amount', 'net'], aggregations: [{ column: 'amount', function: 'SUM' }] });
-  await waitFor(() => expect(group('orders')!.querySelector('[data-card="net"] [data-card-value]')?.textContent).toBe('42'));
-  const before = t.queries.length;
-  await openSubmenu(within(data()), 'net', 'Filter');
-  const dialog = await screen.findByRole('dialog');
-  await userEvent.type(within(dialog).getByLabelText('Value'), '10');
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
-  const onNet = () => t.queries.slice(before).filter((q) => q.filter?.some((r) => r.column === 'net'));
-  await waitFor(() => expect(onNet().length).toBeGreaterThan(0));
-  // The keys read: the key and the metric by name, no aggregation, the rule with no function.
-  const read = onNet().find((q) => q.limit === 501)!;
-  expect(read.column).toEqual(['status', 'net']);
-  expect(read.aggregation).toBeUndefined();
-  expect(read.filter).toEqual([expect.objectContaining({ column: 'net', operator: 'eq', value: 10 })]);
-  expect(read.filter![0]).not.toHaveProperty('function');
-  // Every chart query follows it through an `in` rule on the key instead.
-  await waitFor(() => expect(t.queries.slice(before).some((q) => q.uniqueCount && q.filter?.some((r) => r.column === 'status' && r.operator === 'in'))).toBe(true));
-  expect(onNet().every((q) => q.limit === 501)).toBe(true);
-});
-
-test('with Unique Count on, the keys read groups as the table does: one total row has no key', async () => {
-  const t = await charts({ calc: true, uc: true, columns: ['net'] });
-  await waitFor(() => expect(data().querySelector('[data-card="net"] [data-card-value]')?.textContent).toBe('42'));
-  const before = t.queries.length;
-  await openSubmenu(within(data()), 'net', 'Filter');
-  const dialog = await screen.findByRole('dialog');
-  await userEvent.type(within(dialog).getByLabelText('Value'), '10');
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
-  await waitFor(() => expect(t.queries.slice(before).some((q) => q.limit === 501)).toBe(true));
-  const read = t.queries.slice(before).find((q) => q.limit === 501)!;
-  expect(read.column).toEqual(['net']);
-  expect(read.uniqueCount).toBeUndefined();
-});
-
 describe('the config button in Charts', () => {
   const configButton = () => within(data().querySelector<HTMLElement>('[data-chart-list-slot]')!).getByRole('button', { name: 'Configure data' });
 
@@ -1034,22 +1018,6 @@ describe('the config button in Charts', () => {
     await userEvent.keyboard('{Enter}');
     expect(screen.getByRole('menu', { name: 'Add chart' })).toBeInTheDocument();
     expect(note).toHaveFocus();
-  });
-
-  test('stays open while the HAVING gate loads and the charts come in behind it', async () => {
-    let release!: () => void;
-    const hold = new Promise<void>((r) => { release = r; });
-    await charts({ calc: true, columns: ['status', 'amount', 'net'], aggregations: [{ column: 'amount', function: 'SUM' }], hold });
-    await openSubmenu(within(data()), 'net', 'Filter');
-    const dialog = await screen.findByRole('dialog');
-    await userEvent.type(within(dialog).getByLabelText('Value'), '10');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(group('orders')).toBeNull());
-    const menu = await openConfigMenu();
-    release();
-    await waitFor(() => expect(group('orders')).not.toBeNull());
-    expect(menu).toBeInTheDocument();
-    expect(configButton()).toHaveAttribute('aria-expanded', 'true');
   });
 
   /** Orders with an array field: shown next to a function on another column it cannot be grouped. */

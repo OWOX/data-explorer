@@ -2,8 +2,6 @@ import type { JoinedSource } from '../api/blendable';
 import type { Aggregation, DateBucket } from '../model/aggregation';
 import type { Field, Schema } from '../model/types';
 import { chartFields, type ChartFields } from './fields';
-import { KINDS } from './kinds';
-import { chartsOf, type ChartSettings } from './settings';
 
 /** A data mart as the chart sets list it: a group of the grid, the main mart with no column, or a mart a joined path passes through or the report keeps with none. */
 export type SetMart = { path: string; title: string; icon?: string | null };
@@ -22,16 +20,6 @@ export function chartSetsOf(schema: Schema, shown: string[], agg: Aggregation, m
   const onPath = new Set(extra.map((m) => m.path));
   const own = build(shown, groups, sources);
   return { cf: own, chart: { ...build(schema.map((f) => f.name), [...reportGroups, ...extra], sources.filter((x) => !onPath.has(x.aliasPath))), shown: own } };
-}
-
-/**
- * Whether something on screen reads with the HAVING keys rule: a scorecard (the shown columns have a number or a Count Unique) or a visible chart that resolves on the chart set.
- * The settings are the saved ones; until they have loaded nothing is read, as the body itself waits.
- */
-export function usesKeys(settings: ChartSettings | undefined, cf: ChartFields, chart: ChartFields): boolean {
-  if (!settings) return false;
-  if (cf.marts.some((m) => m.metrics.length > 0 || m.hasPk)) return true;
-  return chartsOf(settings).some((spec) => !spec.hidden && KINDS[spec.kind].resolve(spec, chart) !== null);
 }
 
 /**

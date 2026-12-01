@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { readRows } from '../api/rows';
 import { perCtx } from '../sdk/per-ctx';
 import type { Ctx, Row, TraverseOptions } from '../sdk/types';
 import { useServices } from '../state/store';
 import { useLatest } from '../ui/useLatest';
 import { answers, partsOf, stable, type JoinGrain, type QueryParts } from './answers';
+import { HavingConflictError, isConflict, isNarrowed, isPlan, withHaving, type Having, type HavingConflict } from './having';
+
+/** The table's metric filters and grouping: every chart read made under it carries them. */
+export const HavingContext = createContext<Having | null>(null);
 
 export type ChartResult = { rows: Row[] | null; error: unknown; loading: boolean; /** This key's read was not started because of `hold`: `loading` is then true until the hold ends. */ held: boolean; retry: () => void };
 
@@ -61,8 +65,30 @@ function joinable(ctx: Ctx, key: string, martId: string, version: number, asked:
  * `reuse` (with `joins`) is a smaller ask that is enough: when no read answers `options` but one answers `reuse`, its rows are served and nothing is sent.
  * `hold` keeps a read that is not under way from starting (a cache hit or a flight is still used); it starts when the hold ends, if the key is still the same.
  */
-export function useChartQuery(martId: string, options: TraverseOptions | null, version: number, joins?: JoinGrain, reuse?: TraverseOptions | null, hold = false): ChartResult {
+export function useChartQuery(martId: string, given: TraverseOptions | null, version: number, joins?: JoinGrain, givenReuse?: TraverseOptions | null, hold = false): ChartResult {
+  const having = useContext(HavingContext);
+  // The keys read is made only for a narrowed read, and through the same cache and flights, so many narrowed reads share one.
+  const narrowed = !!(given && having && isNarrowed(given, having));
+  const keysOptions = narrowed && having!.keys.kind === 'read' ? having!.keys.options : null;
+  const keysRead = useRead(martId, keysOptions, version, undefined, null, hold);
+  // The cache key and the subset rule see the options as sent, so reads under different filters never share an entry.
+  const withRule = given && having ? withHaving(given, having, keysRead.rows) : given;
+  const reuseRule = givenReuse && having ? withHaving(givenReuse, having, keysRead.rows) : givenReuse;
+  const reuse = reuseRule && isPlan(reuseRule) ? reuseRule : null;
+  const options = withRule && isPlan(withRule) ? withRule : null;
+  const own = useRead(martId, options, version, joins, reuse, hold, isConflict(withRule) ? withRule : null);
+  if (!withRule || isPlan(withRule) || isConflict(withRule)) return own;
+  if (withRule.kind === 'empty') return { rows: [], error: null, loading: false, held: false, retry: own.retry };
+  // Pending: the keys read decides, or fails with its own retry.
+  if (keysRead.error) return { rows: null, error: keysRead.error, loading: false, held: false, retry: keysRead.retry };
+  return { rows: null, error: null, loading: true, held: keysRead.held, retry: keysRead.retry };
+}
+
+function useRead(martId: string, options: TraverseOptions | null, version: number, joins: JoinGrain | undefined, reuse: TraverseOptions | null, hold: boolean, conflict: HavingConflict | null = null): ChartResult {
   const { ctx } = useServices();
+  // '' is the grouping conflict, a column name is the column one.
+  const conflictId = conflict ? ('column' in conflict ? conflict.column : '') : null;
+  const conflictError = useMemo(() => (conflictId === null ? null : new HavingConflictError(conflictId || undefined)), [conflictId]);
   const [attempt, setAttempt] = useState(0);
   const held = useLatest(hold);
   // The key whose read was held back, so the end of the hold can start it.
@@ -135,6 +161,7 @@ export function useChartQuery(martId: string, options: TraverseOptions | null, v
     setAttempt((n) => n + 1);
   }, []);
   // State from an earlier key is stale: show nothing until this key's effect has answered.
+  if (conflictError) return { rows: null, error: conflictError, loading: false, held: false, retry };
   if (!key) return { rows: null, error: null, loading: false, held: false, retry };
   const current = state.key === key;
   // A cached read for a superset answers on this very render, so the cards show their values with no skeleton.

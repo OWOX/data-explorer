@@ -1,5 +1,5 @@
 import { Columns3, EllipsisVertical, Waypoints } from 'lucide-react';
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import { fieldLabel } from '../../model/fieldLabel';
 import type { Field } from '../../model/types';
 import type { Row } from '../../sdk/types';
@@ -13,7 +13,7 @@ import { foldSankey } from '../sankeyFold';
 import { measureLabel, measureText } from '../Scorecards';
 import { measureId, pickMeasure, SANKEY_MAX, SANKEY_MIN } from '../settings';
 import { Sankey } from '../svg/Sankey';
-import { useChartQuery } from '../useChartQuery';
+import { HavingContext, useChartQuery } from '../useChartQuery';
 import { carry, type ChartKindDef, type PanelProps } from './types';
 
 const NEGATIVE_NOTE = 'Sankey needs values of 0 or more; this metric has negative values.';
@@ -72,6 +72,7 @@ export const withColumns = (names: string[], count: number, all: Field[]): strin
 
 function SankeyPanel({ martId, cf, title, r, filter, version, idle, hold, hasFilters, formatOf, ready, tail, onChange, onFilter }: PanelProps<SankeyR>) {
   const { dims, measure, exact } = r;
+  const underHaving = useContext(HavingContext) !== null;
   const n = dims.length;
   // Fewer than two columns draws nothing and reads nothing: the notice says what to pick.
   const short = n < SANKEY_MIN;
@@ -80,11 +81,11 @@ function SankeyPanel({ martId, cf, title, r, filter, version, idle, hold, hasFil
   // Fan-out mode: one flow read per adjacent pair (up to SANKEY_MAX - 1), each with its own few-row read when capped. Always one total read per column.
   const capped = (rows: Row[] | null) => !!rows && rows.length >= SANKEY_FLOW_LIMIT && measure.kind === 'metric';
   const flow = useChartQuery(martId, off || !exact ? null : sankeyFlowQuery(dims, measure, filter, cf.counter), version, undefined, undefined, hold);
-  const low = useChartQuery(martId, off || !exact || !capped(flow.rows) ? null : sankeyLowQuery(dims, measure, filter, cf.counter), version, undefined, undefined, hold);
+  const low = useChartQuery(martId, off || !exact || !capped(flow.rows) ? null : sankeyLowQuery(dims, measure, filter, cf.counter, underHaving), version, undefined, undefined, hold);
   const pairQuery = (i: number) => (off || exact || i >= n - 1 ? null : [dims[i]!, dims[i + 1]!] as const);
   const usePair = (i: number) => { const p = pairQuery(i); return useChartQuery(martId, p ? sankeyFlowQuery([...p], measure, filter, cf.counter) : null, version, undefined, undefined, hold); };
   const pairs = [usePair(0), usePair(1), usePair(2), usePair(3)];
-  const usePairLow = (i: number) => { const p = pairQuery(i); return useChartQuery(martId, p && capped(pairs[i]!.rows) ? sankeyLowQuery([...p], measure, filter, cf.counter) : null, version, undefined, undefined, hold); };
+  const usePairLow = (i: number) => { const p = pairQuery(i); return useChartQuery(martId, p && capped(pairs[i]!.rows) ? sankeyLowQuery([...p], measure, filter, cf.counter, underHaving) : null, version, undefined, undefined, hold); };
   const pairLows = [usePairLow(0), usePairLow(1), usePairLow(2), usePairLow(3)];
   const useCol = (i: number) => useChartQuery(martId, off || i >= n ? null : sankeyColumnQuery(dims[i]!, measure, filter, cf.counter), version, undefined, undefined, hold);
   const all = [useCol(0), useCol(1), useCol(2), useCol(3), useCol(4)];

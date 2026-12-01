@@ -19,7 +19,7 @@ export { uniqueKey };
 export const measureKey = (m: Measure): string => (m.kind === 'metric' ? metricKey(m.metric) : uniqueKey(m.aliasPath));
 export const rangeKeys = (date: Field): { min: string; max: string } => ({ min: aggregatedKey(date.name, 'MIN'), max: aggregatedKey(date.name, 'MAX') });
 
-/** The grid's rules that this query can carry. Charts show the data before HAVING, so no HAVING rule goes out. A slice needs an explicit column list, which `withCounter` gives a query that has none. */
+/** The grid's rules that this query can carry. A rule with `function` is dropped here: the grid's metric filters reach a chart read through `withHaving` (useChartQuery), not through this filter. A slice needs an explicit column list, which `withCounter` gives a query that has none. */
 const fit = (o: TraverseOptions, filter: TraverseFilter[]): TraverseFilter[] => filter.filter((f) => {
   if (f.function) return false;
   if (f.placement === 'pre-join') return !!o.column?.length;
@@ -196,10 +196,13 @@ export function sankeyFlowQuery(dims: Field[], measure: Measure, filter: Travers
 /**
  * The smallest combinations: the flow read sorted the other way, a few rows. Read only when a metric's flow read is capped, to see whether the left-out flows hold a negative.
  * A HAVING `is_not_blank` on the aggregate keeps NULL sums out of the rows, so they cannot fill the few the read returns and hide the smallest real sum.
+ * Under a `Having` (`underHaving`) that rule is left out: `withHaving` rejects a read with a HAVING rule of its own.
  */
-export function sankeyLowQuery(dims: Field[], measure: Measure, filter: TraverseFilter[], counter?: Field | null): TraverseOptions {
+export function sankeyLowQuery(dims: Field[], measure: Measure, filter: TraverseFilter[], counter?: Field | null, underHaving = false): TraverseOptions {
   const o = sankeyFlowQuery(dims, measure, filter, counter);
-  const notBlank: TraverseFilter[] = measure.kind === 'metric' && measure.metric.fn ? [{ column: measure.metric.field.name, operator: 'is_not_blank', function: measure.metric.fn }] : [];
+  // Under the grid's metric filters `withHaving` rejects a read with a HAVING rule of its own, so the rule is left out.
+  // Residual risk: when the flow read is capped and five or more left-out flows sum to NULL, the low read may not see the smallest real sum.
+  const notBlank: TraverseFilter[] = !underHaving && measure.kind === 'metric' && measure.metric.fn ? [{ column: measure.metric.field.name, operator: 'is_not_blank', function: measure.metric.fn }] : [];
   const rules = [...(o.filter ?? []), ...notBlank];
   return { ...o, ...(rules.length ? { filter: rules } : {}), sort: bySize(measure, 'asc'), limit: SANKEY_LOW_LIMIT };
 }

@@ -13,8 +13,7 @@ import { columnTitle } from '../../model/fieldLabel';
 import { keepEmpty } from '../../model/empty-paths';
 import { dropUniqueSorts, keepUnique, uniqueField, uniqueKey, uniquePathsOf, withUniqueColumns } from '../../model/unique-count';
 import { ruleNewColumns } from '../../charts/fields';
-import { chartSetsOf, usesKeys } from '../../charts/chartSets';
-import { keysPlan, useHavingKeys } from '../../charts/havingKeys';
+import { havingOf } from '../../charts/having';
 import { readRows } from '../../api/rows';
 import { canSuggest, valuesOf, valuesQuery } from '../../filters/valueSuggest';
 import { dropOrphanHaving, toTraverseFilters, type ColumnFilter } from '../../filters/build';
@@ -751,19 +750,12 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
     if (refocus) (b ?? scroller.current)?.focus();
   }, [addButton, scroller]);
   const owner = useMemo(() => groupMap(sources), [sources]);
-  // A filter on a calculated metric is an aggregate filter: the charts follow it through the keys read, never as a plain rule.
+  // A filter on a calculated metric is an aggregate filter: the charts follow it through `havingGroupBy`, never as a plain rule.
   const metricNames = useMemo(() => new Set(schema.filter(isCalculatedMetric).map((f) => f.name)), [schema]);
   const traverseFilters = useMemo(() => toTraverseFilters(schema, Object.values(filters).filter((f) => !f.fn && !metricNames.has(f.field)), Object.values(slices)), [schema, filters, slices, metricNames]);
-  // A HAVING filter keeps whole groups, so the charts get the passing group keys as an `in` rule instead of the filter itself.
-  const keysRead = useMemo(() => keysPlan(schema, shown, gridAgg, Object.values(filters), Object.values(slices)), [schema, shown, gridAgg, filters, slices]);
-  const keyField = useMemo(() => (keysRead.kind === 'read' && keysRead.key ? schema.find((f) => f.name === keysRead.key) : undefined), [keysRead, schema]);
-  // The scorecard read waits while the charts are not shown, the band is folded, the grid is blocked, or no number column is shown (the scorecards have nothing to read). The keys read waits for something that uses its rule (a scorecard, or a visible chart that resolves on any field of the report's marts): the charts draw hidden fields too and must follow a HAVING filter, but nothing else is billed.
+  // The metric filters reach every chart read through `havingGroupBy`: the backend checks them at the grid's grouping.
+  const having = useMemo(() => havingOf(schema, shown, gridAgg, Object.values(filters), Object.values(slices)), [schema, shown, gridAgg, filters, slices]);
   const reportGroups = useMemo(() => (mainEmpty ? [{ path: '', title: model.marts.get(martId)?.title ?? martId, icon: model.marts.get(martId)?.icon }, ...groups] : groups), [mainEmpty, model, martId, groups]);
-  const sets = useMemo(() => chartSetsOf(schema, shown, aggNow, martId, groups, reportGroups, pathMarts, sources), [schema, shown, aggNow, martId, groups, reportGroups, pathMarts, sources]);
-  const savedHere = storeCharts[martId];
-  const usesKeysNow = useMemo(() => usesKeys(savedHere, sets.cf, sets.chart), [savedHere, sets]);
-  const having = useHavingKeys(martId, keysRead, keyField, version, !charts || paused || !!blocked || !usesKeysNow);
-  const chartFilter = useMemo(() => (having.rule ? [...traverseFilters, having.rule] : traverseFilters), [traverseFilters, having.rule]);
   // What each card counts: its own rules (the main card's filters, a joined card's slices). The page reads them, once per rule set, and shows them on the cards.
   const byPath = useMemo(() => cardRules(schema, traverseFilters, martId), [schema, traverseFilters, martId]);
   // The card's count is COUNT(*) of the main mart. The grid's total is the same number when the read is plain (a Table, no group, no function, no Unique Count)
@@ -812,7 +804,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
   });
   useLayoutEffect(() => () => { if (holding.current !== null) recountRef.current?.(); }, []);
   // A HAVING filter alone counts when the charts follow it, so their "No rows match the filters." is true.
-  const hasChartFilters = Object.values(filters).some((f) => !f.fn && !metricNames.has(f.field)) || !!having.rule || having.gate?.kind === 'empty';
+  const hasChartFilters = Object.values(filters).some((f) => !f.fn && !metricNames.has(f.field)) || (!!having && !('kind' in having));
   const { marksOf, colMark, pickHeader, startDrag, dragOver, pickCell, cancelDragClick, onCopy, onGridKey, dragMoved } = useGridSelection(rows, outputs, charts, selected, setSelected, scroller, head, fieldOf);
   const openRow = (row: Row) => {
     if (dragMoved.current) return;
@@ -975,7 +967,7 @@ export function Grid({ martId, model, schema: native, seed, holdView, lateView, 
             </tr>
           </thead>
           {/* ChartsBody renders its own <tbody>: nesting one in another makes the parser pull the headers out of the table. */}
-          {charts ? <ChartsBody pruneRef={pruneCards} blockedNote={blocked ? blockedText(blocked) : null} martId={martId} schema={schema} shown={shown} agg={aggNow} filter={chartFilter} havingNote={having.fallback} gate={having.gate} groups={groups} reportGroups={reportGroups} pathMarts={pathMarts} renderConfig={renderConfig} version={version} paused={paused} hasFilters={hasChartFilters} sources={sources} formatOf={formatOf} scrollerWidth={scrollerWidth} onFilter={applyChartFilters} />
+          {charts ? <ChartsBody pruneRef={pruneCards} blockedNote={blocked ? blockedText(blocked) : null} martId={martId} schema={schema} shown={shown} agg={aggNow} filter={traverseFilters} having={having} groups={groups} reportGroups={reportGroups} pathMarts={pathMarts} renderConfig={renderConfig} version={version} paused={paused} hasFilters={hasChartFilters} sources={sources} formatOf={formatOf} scrollerWidth={scrollerWidth} onFilter={applyChartFilters} />
           : <tbody>
             {blocked ? <tr><Gutter /><td colSpan={outputs.length + 1} className="p-4 text-sm text-muted-foreground" role="alert">{blockedText(blocked)}</td></tr>
               : error ? <tr><Gutter /><td colSpan={outputs.length + 1} className="p-4"><ErrorBox error={error} onRetry={() => { setRowsRetry((v) => v + 1); }} context={{ dataMartId: martId, options: asked, runId: errorRunId }} /></td></tr>
