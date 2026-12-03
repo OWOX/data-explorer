@@ -269,19 +269,20 @@ export function CardBands({
   }, [wires, pinned, liveHover, laggedHover, joinedEls, focus, canvasTree]);
   // A card in hand dims every card that is not a place to drop it (the same half dim as a hover); the targets and the card itself stay.
   const dragView = drag?.view;
-  // A card in the report fades only with a hover (it is not on a line with the hovered card). A card outside it, with a main mart set,
+  const reportEls = new Set(canvasTree ? [...canvasTree.nodes.values()].map((n) => martElementId(n.martId, n.path || undefined)) : []);
+  // A hovered mart outside the report (a band card or a ghost) leaves the report's cards at full strength: they are the path it would join.
+  const overOutside = liveHover !== null && liveHover.startsWith('dm-') && !reportEls.has(liveHover);
+  // A card in the report fades only with a hover on another report card it is not on a line with. A card outside it, with a main mart set,
   // is faded at rest, except the marts the hovered or focused card can join. The drag rule wins over both.
   const fadedOf = (el: string, outside = false) => {
     if (dragView) return el !== dragView.held && !dragView.els.has(el);
     if (outside && mainFor !== null) return !reach.has(el);
+    if (!outside && overOutside) return false;
     return near !== null && !near.has(el);
   };
   // A line dims with the card it arrives at. The cards in the report are the tree's; every other one on a wire is outside it.
   const fadedTargets = new Set<string>();
-  {
-    const reportEls = new Set(canvasTree ? [...canvasTree.nodes.values()].map((n) => martElementId(n.martId, n.path || undefined)) : []);
-    for (const w of wires) if (fadedOf(w.to, !reportEls.has(w.to))) fadedTargets.add(w.to);
-  }
+  for (const w of wires) if (fadedOf(w.to, !reportEls.has(w.to))) fadedTargets.add(w.to);
   useWires(canvas, wires, { pinned, hovered: liveHover, also: joinedEls }, useMemo(() => revisionOf(idsKey + treeKey), [idsKey, treeKey]), 'wires', 1, fadedTargets);
 
   // Cards animate in and out as the set changes; a leaving card keeps its object, which the model may no longer hold.

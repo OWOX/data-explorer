@@ -83,6 +83,18 @@ test('a click on a joined card removes nothing and shows what joins under it', a
   }
 });
 
+test('hovering a mart outside the report dims none of the cards already in it', async () => {
+  setup();
+  await joinCustomersAndStores();
+  // Countries joins under Customers only, so Orders and Stores are on no line with it.
+  fireEvent.pointerOver(await bandCard('Countries'));
+  await waitFor(() => expect(el('countries')).not.toHaveClass('dm-faded'));
+  for (const inReport of [el('orders'), el('customers', 'customers'), el('stores', 'stores')]) expect(inReport).not.toHaveClass('dm-faded');
+  // Hovering a report card still dims the report cards it is not on a line with.
+  fireEvent.pointerOver(el('stores', 'stores')!);
+  await waitFor(() => expect(el('customers', 'customers')).toHaveClass('dm-faded'));
+});
+
 test('a click on the main card focuses it and does not deselect', async () => {
   setup();
   await ready();
