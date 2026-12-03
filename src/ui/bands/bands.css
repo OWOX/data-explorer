@@ -287,7 +287,7 @@
 .dm-spin { animation: dm-spin 1s linear infinite; }
 @keyframes dm-spin { to { rotate: 360deg; } }
 
-/* Hovering a card drops what it does not touch to 30% (.dm-faded, set by the view); a pinned or focused card dims no report mart.
+/* Hovering a card drops what it does not touch to 30% (.dm-faded, set by the view); a pinned or focused card, or a hovered mart outside the report, dims no report mart.
    With a main mart set, Grid also dims the marts outside the report unless the hovered or focused card can join them.
    With a mart pinned, the Data Sources that do not feed it drop back, in both views. */
 .dm-canvas.sources-focused #band-sources .dm-node { opacity: 0.25; }
