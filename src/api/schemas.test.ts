@@ -139,6 +139,19 @@ test('a read in flight before clear() is not served after it', async () => {
   expect(loader.peek('a')!.map((f) => f.name)).toEqual(['new']);
 });
 
+test('a calculated metric carries the functions OWOX says combine its values; known ones only, and none when the backend sends none', async () => {
+  const getJson = vi.fn(async () => ({ id: 'a', schema: { fields: [
+    { name: 'sum', type: 'NUMERIC', calculated: { level: 'metric', rollupAggregations: ['SUM'] } },
+    { name: 'ratio', type: 'NUMERIC', calculated: { level: 'metric', rollupAggregations: [] } },
+    { name: 'odd', type: 'NUMERIC', calculated: { level: 'metric', rollupAggregations: ['MEDIAN', 'MAX'] } },
+    { name: 'old', type: 'NUMERIC', calculated: { level: 'metric' } },
+    { name: 'col', type: 'NUMERIC', calculated: { level: 'column', rollupAggregations: ['SUM'] } },
+  ] } }));
+  const schema = await createSchemaLoader(stubCtx({ getJson })).get('a');
+  const by = (n: string) => schema.find((x) => x.name === n)!;
+  expect(['sum', 'ratio', 'odd', 'old', 'col'].map((n) => by(n).rollupAggregations)).toEqual([['SUM'], [], ['MAX'], undefined, undefined]);
+});
+
 test('a calculated field carries its level: column only when stored as column, else metric; an ordinary field has none', async () => {
   const getJson = vi.fn(async () => ({ id: 'a', schema: { fields: [
     { name: 'm', type: 'NUMERIC', calculated: { level: 'metric' } },

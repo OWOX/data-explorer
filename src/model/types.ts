@@ -12,6 +12,8 @@ export interface Field {
   isCalculated?: boolean;
   /** A calculated field of the main mart: `metric` when its formula aggregates, `column` when it is row-level. Unset on any other field. */
   calculatedLevel?: 'metric' | 'column';
+  /** A calculated metric only: the functions OWOX says combine its computed values (`['SUM']` lets a pie or a Sankey add them up). Absent: none do. */
+  rollupAggregations?: import('./aggregation').AggFn[];
   /** Aggregation governance from the schema: the functions a report may apply to the field (absent: the type's defaults). */
   allowedAggregations?: import('./aggregation').AggFn[];
   /** A joined field only: the functions the join's analyst allows after the join (absent: the type's defaults; [] means none). */
