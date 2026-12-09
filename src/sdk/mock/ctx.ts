@@ -218,7 +218,14 @@ export function createMockCtx(f: Fixtures = demoFixtures(), opts: { latencyMs?: 
 
   return {
     projectId: 'mock-project',
-    theme: systemTheme(),
+    // The mock host is on the System theme: it follows the OS preference without a reload.
+    get theme() { return systemTheme(); },
+    onThemeChange: (listener) => {
+      const query = window.matchMedia?.('(prefers-color-scheme: dark)');
+      const fire = () => listener(systemTheme());
+      query?.addEventListener('change', fire);
+      return () => query?.removeEventListener('change', fire);
+    },
     signal: new AbortController().signal,
     route: new URLSearchParams(location.search).get('route') ?? '/',
     ui: {

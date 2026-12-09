@@ -2,14 +2,14 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { bootContext } from './sdk/connect';
-import { applyTheme } from './sdk/theme';
+import { applyTheme, systemTheme } from './sdk/theme';
 import { AppServices, StoreProvider } from './state/store';
 import { App } from './ui/App';
 
 const root = createRoot(document.getElementById('root')!);
 
-// Until the handshake brings the host's theme, the OS preference is the guess: a dark host whose frame declares the light scheme gets a white backdrop meanwhile.
-applyTheme();
+// Until the handshake brings the host's theme, the OS preference is the guess. The host follows it by default.
+applyTheme(systemTheme());
 
 bootContext().then((ctx) => {
   if (ctx === 'outside-host') {
@@ -17,6 +17,7 @@ bootContext().then((ctx) => {
     return;
   }
   applyTheme(ctx.theme);
+  ctx.onThemeChange(applyTheme);
   root.render(
     <StrictMode>
       <AppServices ctx={ctx}>

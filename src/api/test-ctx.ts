@@ -14,6 +14,7 @@ export function stubCtx(overrides: Partial<{ [K in keyof Ctx['owox']]: unknown }
   return {
     projectId: 'p1',
     theme: 'light',
+    onThemeChange: () => () => {},
     signal: new AbortController().signal,
     ui: { openExternal: vi.fn(async () => {}), copyLink: async () => {}, setRoute: () => {}, link: () => undefined },
     credentials: {},
