@@ -189,7 +189,10 @@ interface CollectionLike<T> {
 
 export interface Ctx {
   readonly projectId: string;
-  readonly theme: string;
+  /** The host theme now; it changes when the member or the OS switches the theme. */
+  readonly theme: 'light' | 'dark';
+  /** Calls `listener` with each new theme. Returns the unsubscribe function. */
+  readonly onThemeChange: (listener: (theme: 'light' | 'dark') => void) => () => void;
   readonly signal: AbortSignal;
   /** The route the host opened the plugin with; undefined when the host has no page links. */
   readonly route?: string;

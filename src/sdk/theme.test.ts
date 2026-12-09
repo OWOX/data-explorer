@@ -1,23 +1,18 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { applyTheme } from './theme';
+import { applyTheme, systemTheme } from './theme';
 
-const prefer = (dark: boolean) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: dark && q.includes('dark') }) as MediaQueryList);
 afterEach(() => { vi.unstubAllGlobals(); document.documentElement.className = ''; });
 
-test('the host theme wins over the OS preference', () => {
-  prefer(true);
-  expect(applyTheme('light')).toBe('light');
-  expect(document.documentElement).not.toHaveClass('dark');
-  prefer(false);
-  expect(applyTheme('dark')).toBe('dark');
+test('the theme toggles the dark class on <html>', () => {
+  applyTheme('dark');
   expect(document.documentElement).toHaveClass('dark');
+  applyTheme('light');
+  expect(document.documentElement).not.toHaveClass('dark');
 });
 
-test('no theme, or an unknown one, follows the OS preference', () => {
-  prefer(true);
-  expect(applyTheme()).toBe('dark');
-  expect(document.documentElement).toHaveClass('dark');
-  prefer(false);
-  expect(applyTheme('system')).toBe('light');
-  expect(document.documentElement).not.toHaveClass('dark');
+test('the OS preference is the guess before the handshake', () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('dark') }) as MediaQueryList);
+  expect(systemTheme()).toBe('dark');
+  vi.stubGlobal('matchMedia', () => ({ matches: false }) as MediaQueryList);
+  expect(systemTheme()).toBe('light');
 });

@@ -27,6 +27,6 @@ export async function bootContext(): Promise<Ctx | 'outside-host'> {
 
 // Compile-time check only: fails to compile if the SDK context stops satisfying the members of Ctx the plugin uses.
 type Sdk = Awaited<ReturnType<typeof connect>>;
-type Used = Pick<Ctx, 'route' | 'credentials'> & { ui: Pick<Ctx['ui'], 'copyLink' | 'setRoute' | 'link'>; owox: Pick<Ctx['owox'], 'models' | 'destinations' | 'putJson' | 'deleteJson'> };
+type Used = Pick<Ctx, 'route' | 'credentials' | 'theme' | 'onThemeChange'> & { ui: Pick<Ctx['ui'], 'copyLink' | 'setRoute' | 'link'>; owox: Pick<Ctx['owox'], 'models' | 'destinations' | 'putJson' | 'deleteJson'> };
 type Assert<T extends true> = T;
 export type SdkFitsCtx = Assert<Sdk extends Used ? true : false>;
