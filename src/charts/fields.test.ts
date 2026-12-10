@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { chartFields, measuresOf, ruleNewColumns, pickBucket, pieMeasures, sankeyMeasures } from './fields';
+import { addsUp, chartFields, measuresOf, ruleNewColumns, pickBucket, pieMeasures, sankeyMeasures } from './fields';
 import type { Field, Schema } from '../model/types';
 import { NO_AGGREGATION } from '../model/aggregation';
+import type { Metric } from './fields';
 
 const f = (name: string, category: Field['category'], extra: Partial<Field> = {}): Field => ({ name, alias: null, type: category === 'number' ? 'FLOAT' : category === 'date' ? 'DATE' : 'STRING', category, description: null, isPrimaryKey: false, ...extra });
 const schema = [
@@ -209,5 +210,17 @@ describe('rules for columns a chart choice has just shown', () => {
     const out = ruleNewColumns(grouped, [by('channel'), by('id')]);
     expect(out.aggregations).toEqual(grouped.aggregations);
     expect(out.dateTrunc).toEqual([]);
+  });
+});
+
+describe('addsUp', () => {
+  const metric = (field: Field, fn: Metric['fn']) => ({ kind: 'metric', metric: { field, fn } }) as const;
+  it('a records count, a Sum and a Count add up; an Average, a Min, a Max and a Count Unique do not', () => {
+    expect(addsUp({ kind: 'records', aliasPath: '', recordsId: 'records:M' })).toBe(true);
+    expect((['SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'COUNT_DISTINCT'] as const).map((fn) => addsUp(metric(f('amount', 'number'), fn)))).toEqual([true, true, false, false, false, false]);
+  });
+  it('a calculated metric adds up only when OWOX lists SUM for it', () => {
+    const calc = (r?: Field['rollupAggregations']) => metric(f('m', 'number', { isCalculated: true, calculatedLevel: 'metric', ...(r ? { rollupAggregations: r } : {}) }), null);
+    expect([calc(['SUM']), calc(['MAX']), calc([]), calc()].map(addsUp)).toEqual([true, false, false, false]);
   });
 });
