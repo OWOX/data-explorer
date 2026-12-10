@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { chartFields, measuresOf, ruleNewColumns, pickBucket, pieMeasures, sankeyMeasures } from './fields';
+import { addsUp, chartFields, measuresOf, ruleNewColumns, pickBucket, pieMeasures, sankeyMeasures } from './fields';
 import type { Field, Schema } from '../model/types';
 import { NO_AGGREGATION } from '../model/aggregation';
+import type { Metric } from './fields';
 
 const f = (name: string, category: Field['category'], extra: Partial<Field> = {}): Field => ({ name, alias: null, type: category === 'number' ? 'FLOAT' : category === 'date' ? 'DATE' : 'STRING', category, description: null, isPrimaryKey: false, ...extra });
 const schema = [
@@ -97,11 +98,20 @@ describe('calculated metrics', () => {
     const r = chartFields(s, all, NO_AGGREGATION, 'M', ['']);
     expect(r.marts[0]!.metrics.map((m) => [m.field.name, m.fn])).toEqual([['amount', 'SUM'], ['net', null]]);
   });
-  it('is a measure, but never a pie or sankey one', () => {
+  it('is a measure, but no pie or sankey one unless OWOX says its values add up', () => {
     const r = chartFields(s, all, NO_AGGREGATION, 'M', ['']);
     expect(measuresOf(r).flatMap((m) => (m.kind === 'metric' ? [m.metric.field.name] : []))).toEqual(['amount', 'net']);
     expect(pieMeasures(r).flatMap((m) => (m.kind === 'metric' ? [m.metric.field.name] : []))).toEqual(['amount']);
     expect(sankeyMeasures(r, []).flatMap((m) => (m.kind === 'metric' ? [m.metric.field.name] : []))).toEqual(['amount']);
+  });
+  it('a calculated metric whose values add up is a pie and sankey measure, still with no function; MIN, MAX or none is not', () => {
+    const sum = f('total', 'number', { isCalculated: true, calculatedLevel: 'metric', rollupAggregations: ['SUM'] });
+    const max = f('peak', 'number', { isCalculated: true, calculatedLevel: 'metric', rollupAggregations: ['MAX'] });
+    const ratio = f('roas', 'number', { isCalculated: true, calculatedLevel: 'metric', rollupAggregations: [] });
+    const r = chartFields([...s, sum, max, ratio], [...all, 'total', 'peak', 'roas'], NO_AGGREGATION, 'M', ['']);
+    const named = (ms: ReturnType<typeof pieMeasures>) => ms.flatMap((m) => (m.kind === 'metric' ? [`${m.metric.field.name}:${m.metric.fn}`] : []));
+    expect(named(pieMeasures(r))).toEqual(['amount:SUM', 'total:null']);
+    expect(named(sankeyMeasures(r, []))).toEqual(['amount:SUM', 'total:null']);
   });
   it('a joined calculated field is no metric', () => {
     const j = f('c__net', 'number', { isCalculated: true, calculatedLevel: 'metric', joined: { martId: 'C', label: 'Customers', aliasPath: 'c' } });
@@ -200,5 +210,17 @@ describe('rules for columns a chart choice has just shown', () => {
     const out = ruleNewColumns(grouped, [by('channel'), by('id')]);
     expect(out.aggregations).toEqual(grouped.aggregations);
     expect(out.dateTrunc).toEqual([]);
+  });
+});
+
+describe('addsUp', () => {
+  const metric = (field: Field, fn: Metric['fn']) => ({ kind: 'metric', metric: { field, fn } }) as const;
+  it('a records count, a Sum and a Count add up; an Average, a Min, a Max and a Count Unique do not', () => {
+    expect(addsUp({ kind: 'records', aliasPath: '', recordsId: 'records:M' })).toBe(true);
+    expect((['SUM', 'COUNT', 'AVG', 'MIN', 'MAX', 'COUNT_DISTINCT'] as const).map((fn) => addsUp(metric(f('amount', 'number'), fn)))).toEqual([true, true, false, false, false, false]);
+  });
+  it('a calculated metric adds up only when OWOX lists SUM for it', () => {
+    const calc = (r?: Field['rollupAggregations']) => metric(f('m', 'number', { isCalculated: true, calculatedLevel: 'metric', ...(r ? { rollupAggregations: r } : {}) }), null);
+    expect([calc(['SUM']), calc(['MAX']), calc([]), calc()].map(addsUp)).toEqual([true, false, false, false]);
   });
 });

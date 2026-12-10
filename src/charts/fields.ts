@@ -24,9 +24,18 @@ export const measuresOf = (cf: ChartFields): Measure[] => cf.marts.flatMap((m): 
   ...m.metrics.map((metric): Measure => ({ kind: 'metric', metric })),
 ]);
 
-/** A pie shows parts of a whole: only metrics the warehouse may sum, and always summed, whatever function the grid shows; every Count Unique counts too. */
+/** Whether the values of a measure's groups add up to the value of their union: a records count, a Sum, a Count, and a calculated metric OWOX lists SUM for (`SUM(x)`, `COUNT(x)`). An Average, a Min, a Max, a Count Unique or a ratio does not. */
+export const addsUp = (m: Measure): boolean => {
+  if (m.kind === 'records') return true;
+  if (m.metric.fn === null) return !!m.metric.field.rollupAggregations?.includes('SUM');
+  return m.metric.fn === 'SUM' || m.metric.fn === 'COUNT';
+};
+
+/** A pie shows parts of a whole: only metrics the warehouse may sum, and always summed, whatever function the grid shows; every Count Unique counts too.
+ * A calculated metric keeps no function: it counts only when OWOX says its computed values add up (`SUM(x)`, `COUNT(x)`; never a ratio). */
 export const pieMeasures = (cf: ChartFields): Measure[] => measuresOf(cf).flatMap((x): Measure[] => {
   if (x.kind === 'records') return [x];
+  if (x.metric.fn === null) return addsUp(x) ? [x] : [];
   if (!allowedFunctions(x.metric.field).includes('SUM')) return [];
   return [x.metric.fn === 'SUM' ? x : { kind: 'metric', metric: { ...x.metric, fn: 'SUM' } }];
 });
