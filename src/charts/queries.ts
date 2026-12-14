@@ -202,7 +202,8 @@ export function sankeyLowQuery(dims: Field[], measure: Measure, filter: Traverse
   const o = sankeyFlowQuery(dims, measure, filter, counter);
   // Under the grid's metric filters `withHaving` rejects a read with a HAVING rule of its own, so the rule is left out.
   // Residual risk: when the flow read is capped and five or more left-out flows sum to NULL, the low read may not see the smallest real sum.
-  const notBlank: TraverseFilter[] = !underHaving && measure.kind === 'metric' && measure.metric.fn ? [{ column: measure.metric.field.name, operator: 'is_not_blank', function: measure.metric.fn }] : [];
+  // A calculated metric aggregates by itself: its rule has no function, and OWOX applies it after grouping, as a grid filter on it.
+  const notBlank: TraverseFilter[] = underHaving || measure.kind !== 'metric' ? [] : [{ column: measure.metric.field.name, operator: 'is_not_blank', ...(measure.metric.fn ? { function: measure.metric.fn } : {}) }];
   const rules = [...(o.filter ?? []), ...notBlank];
   return { ...o, ...(rules.length ? { filter: rules } : {}), sort: bySize(measure, 'asc'), limit: SANKEY_LOW_LIMIT };
 }
