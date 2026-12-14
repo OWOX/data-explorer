@@ -50,6 +50,14 @@ test('the low read is the flow read sorted the other way, a few rows', () => {
   expect(sankeyLowQuery([src, dst], recs, []).filter).toBeUndefined();
 });
 
+test('a calculated metric\'s low read keeps NULL sums out with a rule of no function, as a filter on the metric is sent', () => {
+  const calc: Measure = { kind: 'metric', metric: { field: { ...fld('total'), type: 'FLOAT', category: 'number', isCalculated: true, calculatedLevel: 'metric', rollupAggregations: ['SUM'] }, fn: null } };
+  const low = sankeyLowQuery([src, dst], calc, base);
+  expect(low.aggregation).toBeUndefined();
+  expect(low.filter).toEqual([...base, { column: 'total', operator: 'is_not_blank' }]);
+  expect(sankeyLowQuery([src, dst], calc, base, null, true).filter).toEqual(base);
+});
+
 test('under the grid\'s metric filters the low read has no rule with a function, and withHaving gives it havingGroupBy', () => {
   const low = sankeyLowQuery([src, dst], sum, base, null, true);
   expect(low.filter ?? []).toEqual(base);

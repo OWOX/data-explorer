@@ -8,7 +8,7 @@ import { tickText } from '../compact';
 import type { MenuItem } from '../ChartMenu';
 import { axisTitle, BUCKET_OPTIONS, fieldGroups, measureAxisTitle, metricItem } from '../menuGroups';
 import { ChartPanel } from '../ChartPanel';
-import { measuresOf, type ChartFields } from '../fields';
+import { addsUp, measuresOf, type ChartFields } from '../fields';
 import { bucketZone, type Measure } from '../queries';
 import { isIntegerMeasure, measureFormat, measureLabel } from '../Scorecards';
 import { measureId, pickBucketChoice, pickField, pickMeasure, type Orientation } from '../settings';
@@ -36,7 +36,8 @@ function TimeSeriesPanel({ martId, cf, title: memoKey, r, spark, filter, version
   const [tickType, tickFormat] = measureFormat(measure, formatOf);
   const items: MenuItem[] = [
     ...dateMenu(cf, r, onChange),
-    { kind: 'radio', label: 'Stack by', icon: ChartColumnStacked, value: stack?.name ?? '', options: [{ value: '', label: 'No stacking' }], groups: fieldGroups(cf, cf.dimensions), onPick: (v) => onChange({ stack: v === '' ? null : v }) },
+    // A stack adds its segments into one bar, so a measure whose values do not add up has none.
+    ...(addsUp(measure) ? [{ kind: 'radio', label: 'Stack by', icon: ChartColumnStacked, value: stack?.name ?? '', options: [{ value: '', label: 'No stacking' }], groups: fieldGroups(cf, cf.dimensions), onPick: (v: string) => onChange({ stack: v === '' ? null : v }) } as MenuItem] : []),
     { kind: 'radio', label: 'Orientation', icon: ArrowRightLeft, value: r.orientation, options: [{ value: 'vertical', label: 'Vertical' }, { value: 'horizontal', label: 'Horizontal' }], onPick: (v) => onChange({ orientation: v as Orientation }) },
     ...tail,
   ];
@@ -66,7 +67,7 @@ export const timeSeries: ChartKindDef<TimeSeriesR> = {
     const date = pickField(cf.dates, spec.date);
     const measure = pickMeasure(measuresOf(cf), spec.measure);
     if (!date || !measure) return null;
-    return { date, bucket: pickBucketChoice(spec.bucket), measure, stack: pickField(cf.dimensions, spec.stack, null), orientation: spec.orientation === 'horizontal' ? 'horizontal' : 'vertical' };
+    return { date, bucket: pickBucketChoice(spec.bucket), measure, stack: addsUp(measure) ? pickField(cf.dimensions, spec.stack, null) : null, orientation: spec.orientation === 'horizontal' ? 'horizontal' : 'vertical' };
   },
   title: (r, cf) => `${measureLabel(cf, r.measure)} by date`,
   Panel: TimeSeriesPanel,

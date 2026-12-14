@@ -53,6 +53,7 @@ export function createSchemaLoader(ctx: Ctx): SchemaLoader {
           description: f.description ?? null,
           isPrimaryKey: f.isPrimaryKey === true,
           ...(f.calculated !== undefined ? { isCalculated: true, calculatedLevel: f.calculated?.level === 'column' ? ('column' as const) : ('metric' as const) } : {}),
+          ...(f.calculated?.level !== 'column' && Array.isArray(f.calculated?.rollupAggregations) ? { rollupAggregations: knownFunctions(f.calculated.rollupAggregations) } : {}),
           ...(Array.isArray(f.allowedAggregations) ? { allowedAggregations: knownFunctions(f.allowedAggregations) } : {}),
         });
         const schema: Schema = all
